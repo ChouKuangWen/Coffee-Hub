@@ -1,7 +1,7 @@
 # app/api/auth.py
 from fastapi import APIRouter, Depends, HTTPException, Response, Cookie, Request, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.schemas.users import UserCreate, UserRead, TokenResponse, MessageResponse
+from app.schemas.users import UserCreate, UserRead, LoginResult, MessageResponse
 from app.models.users import Users
 from app.core.security import verify_password, hash_password
 from app.core.jwt import create_access_token, create_refresh_token, verify_refresh_token, revoke_tokens
@@ -59,8 +59,8 @@ async def register(request: Request,
     return await service_register_user(db, request, background_tasks, user_data)
 
 
-# 使用者登入，回傳 access_token 和 refresh_token
-@router.post("/login", response_model=TokenResponse)
+# 登入 JSON 只回角色與導向，憑證透過 HttpOnly Cookie 傳送。
+@router.post("/login", response_model=LoginResult)
 @limiter.limit("5/minute") # 限制一分鐘只能登入 5 次，防止暴力破解
 async def login(request: Request,
                 background_tasks: BackgroundTasks,
@@ -78,8 +78,23 @@ async def login(request: Request,
     response.set_cookie(key="refresh_token", value=result["refresh_token"], **cookie_options())
     return result
 
-# 使用 refresh_token 換取新的 access_token
-@router.post("/refresh-token", response_model=TokenResponse)
+# 管理入口共用驗證與 Session 機制，簽發憑證前限制角色。
+@router.post("/admin/login", response_model=LoginResult)
+@limiter.limit("5/minute")
+async def admin_login(request: Request,
+                      background_tasks: BackgroundTasks,
+                      response: Response,
+                      form_data: OAuth2PasswordRequestForm = Depends(),
+                      db: AsyncSession = Depends(get_db)):
+    result = await service_login_user(db, request, background_tasks,
+                                      form_data.username, form_data.password, admin_entry=True)
+    response.set_cookie(key="access_token", value=result["access_token"], **cookie_options())
+    response.set_cookie(key="refresh_token", value=result["refresh_token"], **cookie_options())
+    return result
+
+
+# 使用 Refresh Token 更新 Access Token，JSON 不回傳憑證。
+@router.post("/refresh-token", response_model=LoginResult)
 @limiter.limit("10/minute") # 限制刷新頻率
 async def refresh_token_endpoint(
     request: Request,

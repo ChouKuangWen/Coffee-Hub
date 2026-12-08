@@ -25,6 +25,32 @@ class UserRead(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AdminUserSummary(BaseModel):
+    user_id: int
+    username: str
+    role_id: int
+    is_active: bool
+    created_at: Optional[datetime] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdminUserPage(BaseModel):
+    items: list[AdminUserSummary]
+    total: int
+    page: int
+    limit: int
+
+
+class AdminUserQuery(BaseModel):
+    page: int = Field(1, ge=1)
+    limit: int = Field(25, ge=1, le=100)
+    model_config = ConfigDict(extra="forbid")
+
+
+class AdminMemberDetail(UserRead):
+    """與本人資料形狀相同，但只用於可靠審計後的 Admin 單筆查閱。"""
+
+
 # 使用者登入時傳入帳號與密碼的 Schema
 class UserLogin(BaseModel):
     username: str      # 使用者帳號
@@ -33,9 +59,9 @@ class UserLogin(BaseModel):
 # 更新使用者資料時使用的 Schema（允許部分欄位為空）
 class UserUpdate(BaseModel):
     username: Optional[str] = Field(None, min_length=1, max_length=50)
-    email: Optional[EmailStr] = None  # Optional要搭配 "= None" 才會變成可選的
-    phone: Optional[str] = None
-    address: Optional[str] = None
+    email: Optional[EmailStr] = Field(None, max_length=100)
+    phone: Optional[str] = Field(None, max_length=20)
+    address: Optional[str] = Field(None, max_length=255)
     # 明確拒絕 role_id／password_hash 等非個資欄位，而不是靜默忽略。
     model_config = ConfigDict(from_attributes=True, extra="forbid")
 
@@ -44,6 +70,13 @@ class UserUpdate(BaseModel):
     def reject_explicit_null(cls, value):
         if value is None:
             raise ValueError("會員欄位不可為 null；不修改時請省略欄位")
+        return value
+
+    @field_validator("username")
+    @classmethod
+    def reject_blank_name(cls, value):
+        if not value.strip():
+            raise ValueError("帳號名稱不可為空白")
         return value
 
 # 用來取代原本的 dict 回傳，讓 Swagger 顯示明確訊息
@@ -70,6 +103,10 @@ class SellerApplicationRead(BaseModel):
     reviewed_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
 
+
+class SellerApplicationList(BaseModel):
+    items: list[SellerApplicationRead]
+
 # 使用者登入或刷新 token 時，後端回傳給前端的資料格式
 class TokenResponse(BaseModel):
     access_token: Optional[str] = None
@@ -81,3 +118,10 @@ class TokenResponse(BaseModel):
     jti: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
+
+
+class LoginResult(BaseModel):
+    user_id: int
+    role_id: int
+    role: str
+    redirect_to: str

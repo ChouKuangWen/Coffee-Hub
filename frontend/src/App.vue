@@ -1,13 +1,26 @@
 <script setup>
 import Navbar from '@/components/Navbar.vue';
+import AdminNavigation from '@/components/AdminNavigation.vue';
+import { useRoute } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
+import { onMounted, onBeforeUnmount } from 'vue';
+import { useRouter } from 'vue-router';
+import { installSessionSync } from './sessionSync';
+const route = useRoute();
+const auth = useAuthStore();
+const router = useRouter();
+let stopSessionSync;
+onMounted(() => { stopSessionSync = installSessionSync(auth, router); });
+onBeforeUnmount(() => { stopSessionSync?.(); });
 </script>
 
 <template>
   <div id="app-wrapper">
-    <Navbar />
+    <AdminNavigation v-if="route.path.startsWith('/admin')" />
+    <Navbar v-else />
 
     <main class="main-content">
-      <router-view />
+      <router-view :key="`${route.fullPath}:${auth.user?.user_id}:${auth.user?.role_id}`" />
     </main>
 
     <footer class="footer">

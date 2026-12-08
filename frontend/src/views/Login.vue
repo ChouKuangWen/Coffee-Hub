@@ -5,6 +5,7 @@ import qs from 'qs'
 import api from "@/api";
 import { useAuthStore } from '@/stores/auth'
 import { useCartStore } from '@/stores/cart'
+const props = defineProps({ admin: Boolean })
 const router = useRouter()
 const authStore = useAuthStore()
 const cartStore = useCartStore()
@@ -13,15 +14,16 @@ const password = ref('')
 const error = ref('')
 
 const handleLogin = async () => {
+  error.value = ''
   try {
-    // 修正後：使用 qs 將 JSON 物件轉換為表單數據格式
+    // OAuth2 表單中的 username 使用登入 Email。
     const requestBody = qs.stringify({
       username: email.value,
       password: password.value
     })
 
     const response = await api.post(
-      '/auth/login',
+      props.admin ? '/auth/admin/login' : '/auth/login',
       requestBody, // 傳送表單數據
       {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -30,23 +32,22 @@ const handleLogin = async () => {
     )
 
 
-    // --- 關鍵修改：同步狀態 ---
     if (response.status === 200) {
-      // 3. 將後端回傳的 user 資料存入 authStore (包含 role_id: 2 或 3)
       const userData = (await api.get('/auth/me')).data;
       authStore.setLoginStatus(true, userData)
 
-      // 4. 如果身分是買家 (role_id === 3)，立即抓取購物車數字
-      if (response.data.user?.role_id === 3) {
+      // Customer 與 Seller 都有買家身分，Admin 不讀取購物車。
+      if ([2, 3].includes(response.data.role_id)) {
         await cartStore.fetchCart(true) // 強制刷新數字
       }
 
-      // 5. 最後才跳轉，這時 Navbar 已經根據 Store 的變化自動切換好了
-      router.push('/')
+      router.push(response.data.redirect_to)
     }
 
   } catch (err) {
-    error.value = '登入失敗，請檢查帳號密碼'
+    error.value = err.response?.data?.detail || '登入失敗，請稍後重試'
+  } finally {
+    password.value = ''
   }
 }
 </script>
@@ -54,24 +55,25 @@ const handleLogin = async () => {
 <template>
   <div class="login-page">
     <header class="navbar">
-      <h1 class="logo">Coffee Trade</h1>
+      <h1 class="logo">Coffee Hub</h1>
     </header>
 
     <div class="login-card">
-      <h2 class="title">登入帳號</h2>
+      <h2 class="title">{{ admin ? '管理員登入' : '會員登入' }}</h2>
       <p class="subtitle">請輸入您的 Email 與密碼</p>
 
       <form @submit.prevent="handleLogin">
         <div class="input-group">
-          <input v-model="email" type="text" placeholder="Email" />
+          <input v-model="email" type="text" placeholder="登入 Email" autocomplete="username" />
         </div>
         <div class="input-group">
-          <input v-model="password" type="password" placeholder="密碼" />
+          <input v-model="password" type="password" placeholder="密碼" autocomplete="current-password" />
         </div>
         <button type="submit">登入</button>
       </form>
 
       <p v-if="error" class="error">{{ error }}</p>
+      <router-link :to="admin ? '/login' : '/admin/login'">{{ admin ? '會員登入' : '管理員登入' }}</router-link>
     </div>
   </div>
 </template>

@@ -9,8 +9,11 @@ from app.api import auth, users, products, orders, order_items, upload, cart, au
 from app.core.csp_middleware import CSPMiddleware
 from app.core.rate_limit import limiter
 import os
+import re
 from app.core.browser_security import browser_security, allowed_origins, cookie_options
 from app.core.request_id_middleware import request_id_middleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.exception_handlers import http_exception_handler
 
 """應用程式實例"""
 app = FastAPI(
@@ -20,13 +23,66 @@ app = FastAPI(
 )
 
 
+def member_read_request(request):
+    path = request.url.path
+    return request.method == "GET" and (
+        path in {"/users", "/users/"} or
+        (re.fullmatch(r"/users/[^/]+", path) and path != "/users/seller-applications")
+    )
+
+
+def profile_update_request(request):
+    return (request.method == "PUT" and bool(re.fullmatch(r"/users/[^/]+", request.url.path))
+            and request.url.path != "/users/seller-applications")
+
+
+def account_lifecycle_request(request):
+    path = request.url.path
+    return (path == "/users/seller-applications" and request.method in {"GET", "POST"}) or (
+        request.method == "PATCH" and bool(re.fullmatch(
+            r"/users/(?:seller-applications/[^/]+|[^/]+/activation)", path)))
+
+
+# 已整合的認證與會員查詢 API 使用安全錯誤格式，其餘保留既有契約。
+@app.exception_handler(StarletteHTTPException)
+async def auth_http_error(request, exc):
+    member_read = member_read_request(request)
+    profile_update = profile_update_request(request)
+    account_lifecycle = account_lifecycle_request(request)
+    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle:
+        return await http_exception_handler(request, exc)
+    login_entry = request.url.path in ("/auth/login", "/auth/admin/login")
+    code = {
+        401: "LOGIN_FAILED" if login_entry else "AUTH_INVALID",
+        403: "MEMBER_UPDATE_FORBIDDEN" if profile_update else (
+            "ROLE_FORBIDDEN" if member_read or account_lifecycle else ("LOGIN_ENTRY_FORBIDDEN" if login_entry else "FORBIDDEN")),
+        404: "RESOURCE_NOT_FOUND",
+        409: ("APPLICATION_PENDING" if request.method == "POST" else "APPLICATION_DECIDED")
+             if account_lifecycle else "ACCOUNT_CONFLICT",
+        422: "INVALID_INPUT",
+        503: "AUDIT_UNAVAILABLE",
+    }.get(exc.status_code)
+    if code is None:
+        return await http_exception_handler(request, exc)
+    return JSONResponse(status_code=exc.status_code, content={
+        "detail": exc.detail, "code": code,
+        "request_id": getattr(request.state, "request_id", None),
+    }, headers=exc.headers)
+
+
 @app.exception_handler(RequestValidationError)
 async def safe_validation_error(request, exc):
     # FastAPI 預設 input 可能含密碼或完整 payload；僅回傳修正輸入所需資訊。
-    return JSONResponse(status_code=422, content={"detail": [
+    content = {"detail": [
         {"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]}
         for error in exc.errors()
-    ]})
+    ]}
+    if (request.url.path.startswith("/auth/") or member_read_request(request)
+            or profile_update_request(request) or account_lifecycle_request(request)):
+        forbidden = profile_update_request(request) and any(error['type'] == 'extra_forbidden' for error in exc.errors())
+        content.update(code="FIELD_FORBIDDEN" if forbidden else "INVALID_INPUT",
+                       request_id=getattr(request.state, "request_id", None))
+    return JSONResponse(status_code=422, content=content)
 
 """ 限流器配置 """
 # 將 limiter 掛載到 app 狀態中，讓全域都能存取

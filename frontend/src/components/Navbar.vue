@@ -11,13 +11,13 @@ const isLoggedIn = computed(() => authStore.isLoggedIn);
 
 // 修正身分判斷數值：賣家=2, 買家=3
 const isSeller = computed(() => authStore.user?.role_id === 2);
-const isBuyer = computed(() => authStore.user?.role_id === 3);
+const isBuyer = computed(() => [2, 3].includes(authStore.user?.role_id));
 
 const initNavbar = async () => {
   const isAuth = await authStore.checkAuth();
   if (isAuth) {
     // 只有買家身分 (role === 3) 才需要執行購物車 API
-    if (authStore.user?.role_id === 3) {
+    if ([2, 3].includes(authStore.user?.role_id)) {
       await cartStore.fetchCart(true);
     }
   }
@@ -47,13 +47,14 @@ const handleLogout = async () => {
       <div class="nav-links">
 
         <template v-if="isLoggedIn">
-          <router-link v-if="authStore.user?.role_id === 1" to="/audit-logs">Audit Log</router-link>
+          <router-link v-if="authStore.user?.role_id === 1" to="/admin">管理後台</router-link>
           <template v-if="isSeller">
             <router-link to="/products" class="seller-link">我的商品</router-link>
             <router-link to="/orders">訂單管理</router-link>
           </template>
 
           <template v-if="isBuyer">
+            <router-link to="/profile">本人資料</router-link>
             <router-link to="/cart" class="cart-link">
               <span class="cart-icon">🛒</span>
               <span v-if="cartStore.totalItems > 0" class="cart-badge">
