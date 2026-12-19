@@ -145,26 +145,22 @@ def test_username_update_and_empty_name_validation(context):
 
 
 def test_cross_account_read_update_and_list_are_forbidden(context):
-    assert context.client.get("/users/8").status_code == 403
+    assert context.client.get("/users/8").status_code == 404
     assert context.client.put("/users/8", json={"phone": "x"}).status_code == 403
     assert context.client.get("/users/").status_code == 403
     assert context.client.post("/users/", json=registration()).status_code == 403
     context.db.commit.assert_not_awaited()
 
 
-def test_admin_can_update_profile_but_not_grant_roles_through_profile(context):
+def test_admin_cannot_update_another_members_profile(context):
     context.user.role_id = 1
     access, _ = context.env.token.create_access_token({"user_id": 7, "role_id": 1, "session_id": "test-session"})
     context.client.cookies.set("access_token", access)
-    target = SimpleNamespace(**{**vars(context.user), "user_id": 8, "role_id": 3})
-    target_result = Mock()
-    target_result.scalars.return_value.first.return_value = target
-    context.db.execute.side_effect = [context.result, target_result, target_result, target_result,
-                                      context.result]
     response = context.client.put("/users/8", json={"phone": "0901234567"})
-    assert response.status_code == 200
-    assert response.json()["user_id"] == 8
-    assert response.json()["phone"] == "0901234567"
+    assert response.status_code == 403
+    assert response.json()['code'] == 'MEMBER_UPDATE_FORBIDDEN'
+    context.db.flush.assert_not_awaited()
+    context.db.commit.assert_not_awaited()
     assert context.client.put("/users/8", json={"role_id": 2}).status_code == 422
 
 

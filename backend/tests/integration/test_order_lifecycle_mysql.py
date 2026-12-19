@@ -130,7 +130,7 @@ async def _scenario(env, monkeypatch):
 
         async with client() as admin, client() as admin2, client() as s1, client() as s2, client() as a, client() as b:
             for c, n in [(admin,'admin'),(admin2,'admin2'),(s1,'s1'),(s2,'s2'),(a,'a'),(b,'b')]:
-                check(await c.post('/auth/login', data={'username': f'{n}@example.com', 'password':'test-only-value'}))
+                check(await c.post('/auth/admin/login' if n.startswith('admin') else '/auth/login', data={'username': f'{n}@example.com', 'password':'test-only-value'}))
             p1 = check(await s1.post('/products/', json={'name':'one','price':'10.50','stock':30}), 201)
             p2 = check(await s2.post('/products/', json={'name':'two','price':'5','stock':30}), 201)
 

@@ -7,7 +7,7 @@ def test_retention_calendar_and_unknown_protection(isolated_app):
     from app.services.audit_log_service import retention, safe_data
     at = datetime(2024, 2, 29)
     assert retention("ORDER", "CANCEL", at) == ("HIGH_RISK", datetime(2027, 2, 28))
-    assert retention("SENSITIVE_READ", "READ", at)[0] == "HIGH_RISK"
+    assert retention("SENSITIVE_READ", "READ", at) == ("SENSITIVE_READ", datetime(2025, 2, 28))
     assert retention("IMAGE", "CLEANUP", at) == ("BUSINESS", datetime(2025, 2, 28))
     assert retention("AUTH", "LOGIN_FAILED", at) == ("SECURITY", at + timedelta(days=90))
     assert retention("UNKNOWN", "UNKNOWN", at) == ("UNCLASSIFIED", None)

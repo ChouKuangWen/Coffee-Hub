@@ -108,11 +108,20 @@ async def scenario(env, monkeypatch):
             check(await buyer.post("/auth/login",data={"username":"buyer@example.com","password":"test-only-value"},headers={"X-CSRF-Token":"forged"}),403)
             for c,n in [(admin,"admin"),(buyer,"buyer"),(seller,"seller")]:
                 await csrf(c)
-                check(await c.post("/auth/login",data={"username":f"{n}@example.com","password":"test-only-value"},headers={"Origin":"http://localhost:5173"}))
+                check(await c.post("/auth/admin/login" if n.startswith("admin") else "/auth/login",data={"username":f"{n}@example.com","password":"test-only-value"},headers={"Origin":"http://localhost:5173"}))
                 await csrf(c)
             assert (await buyer.get("/auth/me")).headers.get("X-Request-ID")
             check(await buyer.get("/audit-logs"),403)
             check(await seller.get("/audit-logs"),403)
+            before = await count("READ")
+            directory = check(await admin.get('/users/', params={'page': 2, 'limit': 2}))
+            assert directory['total'] == 3 and directory['page'] == 2 and directory['limit'] == 2
+            assert [row['user_id'] for row in directory['items']] == [3]
+            assert set(directory['items'][0]) == {'user_id', 'username', 'role_id', 'is_active', 'created_at'}
+            assert await count('READ') == before  # 摘要查詢不當成完整敏感查閱。
+            check(await buyer.get('/users/'), 403)
+            check(await seller.get('/users/'), 403)
+            check(await admin.get('/users/', params={'limit': 101}), 422)
             before = await count("READ")
             check(await admin.get("/users/3"))
             assert await count("READ") == before + 1
@@ -121,7 +130,7 @@ async def scenario(env, monkeypatch):
             assert len(data["items"]) == 1 and await count("READ") == before + 1
             async with sessions() as db:
                 rows = (await db.execute(select(AuditLog).where(AuditLog.category == "SENSITIVE_READ"))).scalars().all()
-                assert all(r.retention_class == "HIGH_RISK" and r.expires_at.year == r.created_at.year+3 for r in rows)
+                assert all(r.retention_class == "SENSITIVE_READ" and r.expires_at.year == r.created_at.year+1 for r in rows)
                 db.add(AuditLog(category="LEGACY",action="LEGACY",target_id="test-private-token",request_id="private-token",
                     before_data={"password":"test-private-password", "access_token":"test-private-token", "phone":"private-phone",
                                  "status":"test-private-token", "price":"test-private-token"},error_message="private-error"))

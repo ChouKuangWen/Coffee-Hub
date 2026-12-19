@@ -50,8 +50,10 @@ def now():
 
 
 def retention(category, action, at):
-    # 敏感查閱三年已獲使用者核准。舊資料不猜測分類，NULL 到期日禁止清理。
-    if (category in {"ACCOUNT", "ORDER", "SENSITIVE_READ", "AUDIT"} or (category == "USER" and action == "CREATE")) and action not in {"LOGIN", "LOGIN_FAILED", "REFRESH_TOKEN", "LOGOUT", "REGISTER"}:
+    # DEC-055：新敏感查閱事件保存一年；不回寫或縮短既有紀錄的期限。
+    if category == "SENSITIVE_READ":
+        years, label = 1, "SENSITIVE_READ"
+    elif (category in {"ACCOUNT", "ORDER", "AUDIT"} or (category == "USER" and action == "CREATE")) and action not in {"LOGIN", "LOGIN_FAILED", "REFRESH_TOKEN", "LOGOUT", "REGISTER"}:
         years, label = 3, "HIGH_RISK"
     elif category in {"PRODUCT", "IMAGE", "USER"} or action == "REGISTER":
         years, label = 1, "BUSINESS"
@@ -107,6 +109,10 @@ async def lock_admin(db, request, actor):
         raise HTTPException(status_code=403, detail="Admin 權限已變更")
 
 
+    from app.core.jwt import verify_session
+    await verify_session(db, {"sid": request.state.auth_session_id, "sub": str(current.user_id)}, for_update=True)
+
+
 def public_audit(row):
     def label(value):
         return value if value and re.fullmatch(r"[A-Z_]{1,100}", value) else None
@@ -153,7 +159,7 @@ async def cleanup_audit(db, request, actor, *, dry_run=True, limit=100):
         await lock_admin(db, request, actor)
         rows = (await db.execute(select(AuditLog).where(AuditLog.is_held.is_(False),
             AuditLog.expires_at.is_not(None), AuditLog.expires_at <= now(),
-            AuditLog.retention_class.in_(["HIGH_RISK", "BUSINESS", "SECURITY"]))
+            AuditLog.retention_class.in_(["HIGH_RISK", "BUSINESS", "SECURITY", "SENSITIVE_READ"]))
             .order_by(AuditLog.id).limit(limit).with_for_update()
             .execution_options(populate_existing=True))).scalars().all()
         count = len(rows)

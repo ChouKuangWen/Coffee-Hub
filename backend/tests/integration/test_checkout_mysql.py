@@ -135,7 +135,7 @@ async def _scenario(env, monkeypatch):
         async with client() as admin, client() as s1, client() as s2, client() as a, client() as b:
             identities = {}
             for c, name in [(admin, "admin"), (s1, "seller1"), (s2, "seller2"), (a, "buyer1"), (b, "buyer2")]:
-                identities[name] = check(await c.post("/auth/login", data={"username": f"{name}@example.com", "password": "test-only-value"}))
+                identities[name] = check(await c.post("/auth/admin/login" if name == "admin" else "/auth/login", data={"username": f"{name}@example.com", "password": "test-only-value"}))
             async def product(c, name, stock=10, price="12.50"):
                 return check(await c.post("/products/", json={"name": name, "price": price, "stock": stock}), 201)
 

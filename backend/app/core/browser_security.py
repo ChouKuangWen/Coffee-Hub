@@ -67,18 +67,20 @@ async def browser_security(request, call_next):
                        and not request.cookies.get("access_token") and not request.cookies.get("refresh_token"))
         if (origin is not None and origin not in allowed_origins()) or (
                 not bearer_only and not valid_csrf(request.cookies.get("csrf_token"), request.headers.get("x-csrf-token"), request.cookies.get("refresh_token"))):
-            response = JSONResponse({"detail": "CSRF 驗證失敗，請重新整理後再試", "code":"CSRF_REJECTED"}, status_code=403)
+            response = JSONResponse({"detail": "CSRF 驗證失敗，請重新整理後再試", "code":"CSRF_REJECTED", "request_id": getattr(request.state, "request_id", None)}, status_code=403)
         else:
             response = await call_next(request)
     else:
         response = await call_next(request)
     # Denials use a fresh transaction after the endpoint's rollback. No body/token/URL query is logged.
-    if response.status_code in (401, 403) and not (request.url.path == "/auth/login" and response.status_code == 401):
+    member_denial = (response.status_code == 404 and request.method == "GET"
+                     and request.url.path.startswith("/users/"))
+    if (response.status_code in (401, 403) or member_denial) and not (request.url.path in ("/auth/login", "/auth/admin/login") and response.status_code == 401):
         try:
             await persist_denial(request, response.status_code)
         except Exception as exc:
             logger.error("security_audit_unavailable request_id=%s error=%s", getattr(request.state, "request_id", None), type(exc).__name__)
-            return JSONResponse({"detail":"Security audit unavailable; retry later"}, status_code=503)
+            response = JSONResponse({"detail":"Security audit unavailable; retry later", "code": "AUDIT_UNAVAILABLE", "request_id": getattr(request.state, "request_id", None)}, status_code=503)
     if request.url.path.startswith(("/auth", "/users", "/audit-logs", "/orders", "/order_items")):
         response.headers["Cache-Control"] = "no-store"
     return response

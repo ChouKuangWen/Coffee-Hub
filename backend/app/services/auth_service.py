@@ -53,7 +53,7 @@ async def service_register_user(db: AsyncSession, request: Request, background_t
     return {"message": "註冊成功"}
 
 # 登入與刷新都鎖定會員列，與審核／停用序列化，避免簽發出跨越撤銷時點的會話。
-async def service_login_user(db: AsyncSession, request: Request, background_tasks: BackgroundTasks, username: str, password: str):
+async def service_login_user(db: AsyncSession, request: Request, background_tasks: BackgroundTasks, username: str, password: str, *, admin_entry: bool = False):
     from uuid import uuid4
     try:
         result = await db.execute(select(Users).options(selectinload(Users.role))
@@ -65,6 +65,8 @@ async def service_login_user(db: AsyncSession, request: Request, background_task
                                          target_id=None, status="FAIL")
             await db.commit()
             raise HTTPException(status_code=401, detail="帳號或密碼錯誤，或帳號已停用")
+        if user.role_id not in ((1,) if admin_entry else (2, 3)):
+            raise HTTPException(status_code=403, detail="此角色不能使用這個登入入口")
         sid = str(uuid4())
         refresh_token = await create_refresh_token(str(user.user_id), db, user.token_version, sid)
         access_token, jti_value = create_access_token({
@@ -74,12 +76,14 @@ async def service_login_user(db: AsyncSession, request: Request, background_task
         await record_required_action(db, request, user_id=user.user_id, action="LOGIN", target_id=user.user_id)
         await db.commit()
     except HTTPException:
+        await db.rollback()
         raise
     except Exception:
         await db.rollback()
-        raise HTTPException(status_code=500, detail="登入失敗")
+        raise HTTPException(status_code=503, detail="無法可靠保存登入紀錄，請稍後重試")
     return {"access_token": access_token, "refresh_token": refresh_token, "token_type": "bearer",
-            "role": user.role.name, "role_id": user.role_id, "user_id": user.user_id, "jti": jti_value}
+            "role": user.role.name, "role_id": user.role_id, "user_id": user.user_id, "jti": jti_value,
+            "redirect_to": "/admin" if user.role_id == 1 else "/home"}
 
 
 async def service_refresh_token(db: AsyncSession, request: Request, background_tasks: BackgroundTasks, refresh_token: str):
@@ -89,7 +93,7 @@ async def service_refresh_token(db: AsyncSession, request: Request, background_t
                                   .where(Users.user_id == int(payload["sub"])).with_for_update()
                                   .execution_options(populate_existing=True))
         user = result.scalars().first()
-        if not user or not user.is_active or payload["version"] != user.token_version:
+        if not user or not user.is_active or user.role_id not in (1, 2, 3) or payload["version"] != user.token_version:
             raise HTTPException(status_code=401, detail="會話已撤銷或帳號已停用")
         # 取得會員鎖後再以 current read 檢查會話，避免登出與更新的競爭。
         from app.models.refresh_token import RefreshToken
@@ -105,13 +109,14 @@ async def service_refresh_token(db: AsyncSession, request: Request, background_t
         await record_required_action(db, request, user_id=user.user_id, action="REFRESH_TOKEN", target_id=user.user_id)
         await db.commit()
         return {"access_token": access_token, "token_type": "bearer", "role": user.role.name,
-                "role_id": user.role_id, "user_id": user.user_id, "jti": jti_value}
+                "role_id": user.role_id, "user_id": user.user_id, "jti": jti_value,
+                "redirect_to": "/admin" if user.role_id == 1 else "/home"}
     except HTTPException:
         await db.rollback()
         raise
     except Exception:
         await db.rollback()
-        raise HTTPException(status_code=500, detail="更新憑證失敗")
+        raise HTTPException(status_code=503, detail="無法可靠保存更新紀錄，請稍後重試")
 
 
 async def service_logout_user(db: AsyncSession, request: Request, background_tasks: BackgroundTasks, user: Users, access_token: str):
@@ -125,5 +130,5 @@ async def service_logout_user(db: AsyncSession, request: Request, background_tas
         await db.commit()
     except Exception:
         await db.rollback()
-        raise HTTPException(status_code=500, detail="登出失敗")
+        raise HTTPException(status_code=503, detail="無法可靠保存登出紀錄，請稍後重試")
     return {"message": "登出成功"}

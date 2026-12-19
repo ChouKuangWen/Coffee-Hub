@@ -59,10 +59,13 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM), jti
 
 
-async def verify_session(db: AsyncSession, payload: dict):
-    result = await db.execute(select(RefreshToken).where(
+async def verify_session(db: AsyncSession, payload: dict, *, for_update=False):
+    query = select(RefreshToken).where(
         RefreshToken.jti == payload["sid"], RefreshToken.user_id == int(payload["sub"]),
-        RefreshToken.is_revoked.is_(False)))
+        RefreshToken.is_revoked.is_(False))
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(query)
     session = result.scalars().first()
     if not session or session.expires_at.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
         raise credentials_exception()

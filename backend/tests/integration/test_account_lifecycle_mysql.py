@@ -124,7 +124,7 @@ async def _scenario(env, monkeypatch):
 
         async def login(c, email):
             c.cookies.clear()
-            return check(await c.post("/auth/login", data={"username": email, "password": "test-only-value"}), 200)
+            return check(await c.post("/auth/admin/login" if email == "admin@example.com" else "/auth/login", data={"username": email, "password": "test-only-value"}), 200)
 
         async def denied(c):
             check(await c.get("/auth/me"), 401)
@@ -141,10 +141,10 @@ async def _scenario(env, monkeypatch):
             await login(b, payload["email"])
             check(await a.put(f"/users/{user_id}", json={"phone": "0911111111"}), 200)
             check(await a.put(f"/users/{user_id}", json={"role_id": 2}), 422)
-            check(await a.get("/users/1"), 403)
+            check(await a.get("/users/1"), 404)
             check(await a.get("/users/"), 403)
             # 一般登出只撤銷一個會話，包括刷新前的舊 access。
-            old_access = first["access_token"]
+            old_access = a.cookies.get("access_token")
             check(await a.post("/auth/refresh-token"), 200)
             check(await a.post("/auth/logout"), 200)
             a.cookies.set("access_token", old_access)
@@ -166,7 +166,7 @@ async def _scenario(env, monkeypatch):
             app = next(r.json() for r in submissions if r.status_code == 201)
             check(await outsider.post('/auth/register', json={**payload, 'username': 'other', 'email': 'other@example.com'}), 200)
             other_login = await login(outsider, 'other@example.com')
-            assert check(await outsider.get('/users/seller-applications'), 200) == []
+            assert check(await outsider.get('/users/seller-applications'), 200) == {'items': []}
             endpoint = f"/users/seller-applications/{app['application_id']}"
 
             with monkeypatch.context() as patch:
@@ -177,8 +177,18 @@ async def _scenario(env, monkeypatch):
                 assert (await session.get(SellerApplication, app["application_id"])).status == "pending"
             check(await a.get("/auth/me"), 200)
             check(await b.post("/auth/refresh-token"), 200)
-            # 同一申請同時審核只能一次成功。
-            reviews = await asyncio.gather(*[admin.patch(endpoint, json={"decision": "approved"}) for _ in range(2)])
+            # 兩位獨立 Admin 競爭同一申請，只能有一次有效決定。
+            async with sessions() as session:
+                second_admin = Users(username='second_admin', email='second-admin@example.com',
+                    password_hash=hash_password('test-only-value'), phone='0', address='test', role_id=1)
+                session.add(second_admin)
+                await session.commit()
+            async with client() as admin2:
+                check(await admin2.post('/auth/admin/login', data={
+                    'username': 'second-admin@example.com', 'password': 'test-only-value',
+                }), 200)
+                reviews = await asyncio.gather(admin.patch(endpoint, json={'decision': 'approved'}),
+                                               admin2.patch(endpoint, json={'decision': 'approved'}))
             assert sorted(r.status_code for r in reviews) == [200, 409]
             await denied(a)
             await denied(b)
@@ -243,6 +253,30 @@ async def _scenario(env, monkeypatch):
             await denied(outsider)
             await login(outsider, 'other@example.com')
             check(await outsider.get('/auth/me'), 200)
+            from app.services import user_service
+            before_profile = check(await outsider.get('/auth/me'), 200)
+            check(await admin.put(f'/users/{other_id}', json={'phone': 'not-allowed'}), 403)
+            for changes in [{'email': 'admin@example.com'}, {'username': 'admin'}]:
+                conflict = check(await outsider.put(f'/users/{other_id}', json=changes), 409)
+                assert conflict['code'] == 'ACCOUNT_CONFLICT'
+                assert check(await outsider.get('/auth/me'), 200) == before_profile
+            with monkeypatch.context() as patch:
+                patch.setattr(user_service, 'log_action', AsyncMock(side_effect=RuntimeError('audit unavailable')))
+                check(await outsider.put(f'/users/{other_id}', json={
+                    'username': 'must_rollback', 'phone': 'must_rollback', 'address': 'must_rollback',
+                }), 500)
+            assert check(await outsider.get('/auth/me'), 200) == before_profile
+            async with sessions() as session:
+                old_version = (await session.get(Users, other_id)).token_version
+            updated = check(await outsider.put(f'/users/{other_id}', json={
+                'username': 'other_updated', 'email': 'other-updated@example.com',
+            }), 200)
+            assert updated['username'] == 'other_updated'
+            assert check(await outsider.get('/auth/me'), 200)['email'] == 'other-updated@example.com'
+            check(await outsider.post('/auth/refresh-token'), 200)
+            async with sessions() as session:
+                assert (await session.get(Users, other_id)).token_version == old_version
+            await login(outsider, 'other-updated@example.com')
             print('PASS Customer disable / re-enable / application data isolation / duplicate concurrent application')
     finally:
         env.app.dependency_overrides.clear()

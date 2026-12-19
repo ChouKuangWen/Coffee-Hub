@@ -1,10 +1,19 @@
 <script setup>
-import { ref, onMounted, computed } from "vue";
-import { useRouter } from "vue-router";
+import { ref, onMounted, onBeforeUnmount, computed } from "vue";
+import { useRouter, useRoute } from "vue-router";
 import api from "@/api";
+import { useMemberDirectory } from '@/composables/useMemberDirectory';
+import { useSelfProfile } from '@/composables/useSelfProfile';
+import { useAccountLifecycle } from '@/composables/useAccountLifecycle';
+import { useAuthStore } from '@/stores/auth';
+const props = defineProps({ profile: Boolean, applicationsOnly: Boolean });
+const { profile: selfProfile, form: profileForm, loading: profileLoading, saving: profileSaving,
+  error: profileError, success: profileSuccess, load: loadProfile, save: saveProfile,
+  dispose: disposeProfile } = useSelfProfile(api, useAuthStore());
 
 // 狀態管理
-const users = ref([]);
+const { users, total, page, limit, memberDetail, listLoading, detailLoading,
+  loadPage, openDetail, closeDetail, reset } = useMemberDirectory(api);
 const showModal = ref(false);
 const editingUser = ref(null);
 const form = ref({
@@ -21,10 +30,9 @@ const searchKeyword = ref("");
 // 用來存 /auth/me 回傳的使用者資訊
 const currentUser = ref(null); 
 const loading = ref(true);       
-const applications = ref([]);
-const accountBusy = ref(false);
 const applicationLabels = { pending: '待審核', approved: '已核准', rejected: '已拒絕' };
 const router = useRouter();
+const route = useRoute();
 
 // 角色對照
 const roleMap = { 1: "Admin", 2: "Seller", 3: "Customer" };
@@ -35,7 +43,7 @@ const fetchCurrentUser = async () => {
     const res = await api.get("/auth/me"); 
     currentUser.value = res.data;
   } catch (err) {
-    router.push("/login"); // 若未登入或 token 無效，跳回登入頁
+    router.push(route.path.startsWith('/admin') ? '/admin/login' : '/login');
   } finally {
     loading.value = false;
   }
@@ -46,8 +54,7 @@ const fetchUsers = async () => {
   try {
     if (!currentUser.value) return;
     if (currentUser.value.role_id === 1) {
-      const res = await api.get("/users/");
-      users.value = res.data;
+      await loadPage();
     } else {
       const res = await api.get(`/users/${currentUser.value.user_id}`);
       users.value = [res.data];
@@ -63,7 +70,7 @@ const filteredUsers = computed(() => {
   return users.value.filter(
     user =>
       user.username.includes(searchKeyword.value) ||
-      user.email.includes(searchKeyword.value)
+      (currentUser.value?.role_id !== 1 && user.email?.includes(searchKeyword.value))
   );
 });
 
@@ -83,6 +90,7 @@ const openCreateModal = () => {
 
 // 打開編輯 Modal
 const openEditModal = (user) => {
+  if (user.user_id !== currentUser.value?.user_id) return;
   editingUser.value = user;
   form.value = { 
     ...user,
@@ -94,6 +102,19 @@ const openEditModal = (user) => {
 // 關閉 Modal
 const closeModal = () => {
   showModal.value = false;
+  editingUser.value = null;
+  form.value = { username: '', email: '', phone: '', address: '', password: '' };
+};
+
+const viewDetail = async (user) => {
+  try { await openDetail(user.user_id); }
+  catch (err) { alert('無法查閱會員詳情：' + (err.response?.data?.detail || '請稍後重試')); }
+};
+
+const changePage = async (target) => {
+  if (listLoading.value) return;
+  try { await loadPage(target); }
+  catch { alert('無法取得會員列表，請稍後重試。'); }
 };
 
 // 儲存 (新增或編輯)
@@ -120,75 +141,74 @@ const saveUser = async () => {
   }
 };
 
-const fetchApplications = async () => {
-  if (!currentUser.value) return;
-  try {
-    const res = await api.get('/users/seller-applications');
-    applications.value = res.data;
-  } catch (err) {
-    alert('無法讀取 Seller 申請：' + (err.response?.data?.detail || err.message));
-  }
-};
-
-const submitApplication = async () => {
-  if (accountBusy.value) return;
-  accountBusy.value = true;
-  try {
-    await api.post('/users/seller-applications');
-    await fetchApplications();
-    alert('申請已送出，審核期間仍為 Customer。');
-  } catch (err) {
-    alert('申請失敗：' + (err.response?.data?.detail || err.message));
-  } finally { accountBusy.value = false; }
-};
+const { applications, busy: accountBusy, loading: applicationsLoading,
+  error: accountError, message: accountMessage, loadApplications: fetchApplications,
+  submit: submitApplication, review: decideApplication, activate: setActivation,
+  dispose: disposeAccount } = useAccountLifecycle(api, useAuthStore(), {
+    refreshMembers: async () => {
+      closeDetail();
+      if (!props.applicationsOnly) await loadPage();
+    },
+    selfDisabled: () => router.push('/admin/login'),
+  });
 
 const reviewApplication = async (application, decision) => {
-  if (accountBusy.value || !confirm(`確定${decision === 'approved' ? '核准' : '拒絕'}此申請？核准將撤銷申請人的所有會話。`)) return;
-  accountBusy.value = true;
-  try {
-    await api.patch(`/users/seller-applications/${application.application_id}`, { decision });
-    await fetchApplications();
-    await fetchUsers();
-    alert('審核已完成。');
-  } catch (err) {
-    alert('審核失敗：' + (err.response?.data?.detail || err.message));
-  } finally { accountBusy.value = false; }
+  if (accountBusy.value || !confirm(`確定${decision === 'approved' ? '核准' : '拒絕'}此申請？核准將使申請人所有 Session 失效。`)) return;
+  await decideApplication(application.application_id, decision);
+};
+const toggleActivation = async (user) => {
+  if (accountBusy.value || !confirm(`確定${user.is_active ? '停用' : '重新啟用'}此會員？停用會撤銷所有 Session 並下架商品；重新啟用不會恢復舊 Session 或自動上架。`)) return;
+  await setActivation(user.user_id, !user.is_active);
 };
 
-const toggleActivation = async (user) => {
-  const action = user.is_active ? '停用' : '重新啟用';
-  if (accountBusy.value || !confirm(`確定${action}此會員？停用將撤銷所有會話並下架其商品；重新啟用不會自動上架。`)) return;
-  accountBusy.value = true;
-  try {
-    const res = await api.patch(`/users/${user.user_id}/activation`, { is_active: !user.is_active });
-    alert(res.data.message);
-    if (user.user_id === currentUser.value.user_id) {
-      router.push('/login');
-    } else {
-      await fetchUsers();
-    }
-  } catch (err) {
-    alert('狀態變更失敗：' + (err.response?.data?.detail || err.message));
-  } finally { accountBusy.value = false; }
+const initializeProfile = async () => {
+  await loadProfile();
+  currentUser.value = selfProfile.value;
+  if (currentUser.value) await fetchApplications();
 };
 
 onMounted(async () => {
+  if (props.profile) {
+    await initializeProfile();
+    return;
+  }
   await fetchCurrentUser(); 
-  await fetchUsers();
+  if (!props.applicationsOnly) await fetchUsers();
   await fetchApplications();
 });
+
+onBeforeUnmount(() => { reset(); closeModal(); disposeProfile(); disposeAccount(); });
 </script>
 
 <template>
   <div class="member-page">
-    <h2 class="title">會員管理</h2>
+    <h2 class="title">{{ profile ? '本人資料' : applicationsOnly ? 'Seller 申請審核' : '會員管理' }}</h2>
 
+    <section v-if="profile" class="table-card">
+      <p v-if="profileLoading">載入本人資料中…</p>
+      <form v-if="selfProfile" @submit.prevent="saveProfile">
+        <p>會員編號：{{ selfProfile.user_id }}；角色：{{ roleMap[selfProfile.role_id] }}</p>
+        <fieldset :disabled="profileSaving || profileLoading">
+          <label>帳號名稱 <input v-model="profileForm.username" required maxlength="50" /></label>
+          <label>Email <input v-model="profileForm.email" type="email" required maxlength="100" autocomplete="email" /></label>
+          <label>電話 <input v-model="profileForm.phone" maxlength="20" autocomplete="tel" /></label>
+          <label>地址 <input v-model="profileForm.address" maxlength="255" autocomplete="street-address" /></label>
+          <button type="submit">{{ profileSaving ? '儲存中…' : '儲存本人資料' }}</button>
+        </fieldset>
+      </form>
+      <p v-if="profileError" role="alert">{{ profileError }}</p>
+      <p v-if="profileSuccess" role="status">{{ profileSuccess }}</p>
+      <button v-if="!selfProfile && !profileLoading" @click="initializeProfile">重新載入</button>
+    </section>
+
+    <p v-if="accountError" role="alert">{{ accountError }}</p>
+    <p v-if="accountMessage" role="status">{{ accountMessage }}</p>
     <section v-if="currentUser" class="table-card">
       <h3>Seller 申請</h3>
       <p v-if="currentUser.role_id === 3">待審期間維持 Customer；核准後需重新登入。拒絕後可重新申請。</p>
       <button v-if="currentUser.role_id === 3" @click="submitApplication"
-        :disabled="accountBusy || applications.some(a => a.status === 'pending')">申請成為 Seller</button>
-      <button @click="fetchApplications" :disabled="accountBusy">重新整理申請</button>
+        :disabled="accountBusy || applicationsLoading || applications.some(a => a.status === 'pending')">申請成為 Seller</button>
+      <button @click="fetchApplications" :disabled="accountBusy || applicationsLoading">重新整理申請</button>
       <table>
         <thead><tr><th>申請編號</th><th>會員編號</th><th>狀態</th><th>操作</th></tr></thead>
         <tbody>
@@ -200,30 +220,30 @@ onMounted(async () => {
               <button @click="reviewApplication(application, 'rejected')" :disabled="accountBusy">拒絕</button>
             </td><td v-else>—</td>
           </tr>
-          <tr v-if="!applications.length"><td colspan="4">目前沒有申請紀錄</td></tr>
+          <tr v-if="!applications.length"><td colspan="4">{{ applicationsLoading ? '載入中…' : '目前沒有申請紀錄' }}</td></tr>
         </tbody>
       </table>
     </section>
 
-    <div class="controls">
+    <div v-if="!profile && !applicationsOnly" class="controls">
       <input
         v-model="searchKeyword"
         class="search-input"
-        placeholder="🔍 搜尋帳號或 Email"
+        :placeholder="currentUser?.role_id === 1 ? '搜尋本頁帳號' : '搜尋帳號或 Email'"
       />
       <button v-if="currentUser?.role_id === 1" @click="openCreateModal">
         ➕ 新增會員
       </button>
     </div>
 
-    <div class="table-card">
+    <div v-if="!profile && !applicationsOnly" class="table-card">
       <table>
         <thead>
           <tr>
             <th>ID</th>
             <th>帳號</th>
-            <th>Email</th>
-            <th>電話</th>
+            <th v-if="currentUser?.role_id !== 1">Email</th>
+            <th v-if="currentUser?.role_id !== 1">電話</th>
             <th>角色</th>
             <th>帳號狀態</th>
             <th>操作</th>
@@ -233,17 +253,20 @@ onMounted(async () => {
           <tr v-for="user in filteredUsers" :key="user.user_id">
             <td>{{ user.user_id }}</td>
             <td>{{ user.username }}</td>
-            <td>{{ user.email }}</td>
-            <td>{{ user.phone }}</td>
+            <td v-if="currentUser?.role_id !== 1">{{ user.email }}</td>
+            <td v-if="currentUser?.role_id !== 1">{{ user.phone }}</td>
             <td>{{ roleMap[user.role_id] || user.role_id }}</td>
             <td>{{ user.is_active ? '啟用' : '停用' }}</td>
             <td>
               <button
-                v-if="currentUser?.role_id === 1 || currentUser?.user_id === user.user_id"
+                v-if="currentUser?.role_id !== 1 && currentUser?.user_id === user.user_id"
                 class="edit-btn"
                 @click="openEditModal(user)"
               >
                 編輯
+              </button>
+              <button v-if="currentUser?.role_id === 1" @click="viewDetail(user)" :disabled="detailLoading">
+                查閱詳情
               </button>
               <button
                 v-if="currentUser?.role_id === 1"
@@ -256,12 +279,28 @@ onMounted(async () => {
             </td>
           </tr>
           <tr v-if="filteredUsers.length === 0">
-            <td colspan="7" class="text-center p-4 text-gray-500">
-              查無資料
+            <td :colspan="currentUser?.role_id === 1 ? 5 : 7" class="text-center p-4 text-gray-500">
+              {{ listLoading ? '載入中' : '查無資料' }}
             </td>
           </tr>
         </tbody>
       </table>
+      <div v-if="currentUser?.role_id === 1" class="controls">
+        <button @click="changePage(page - 1)" :disabled="page <= 1 || listLoading">上一頁</button>
+        <span>第 {{ page }} 頁，共 {{ total }} 位會員</span>
+        <button @click="changePage(page + 1)" :disabled="page * limit >= total || listLoading">下一頁</button>
+      </div>
+    </div>
+
+    <div v-if="currentUser?.role_id === 1 && memberDetail" class="form-overlay" @click.self="closeDetail">
+      <section class="form-card" role="dialog" aria-modal="true" aria-label="會員敏感詳情">
+        <h3>會員詳情（唯讀）</h3>
+        <p>帳號：{{ memberDetail.username }}</p>
+        <p>Email：{{ memberDetail.email }}</p>
+        <p>電話：{{ memberDetail.phone }}</p>
+        <p>地址：{{ memberDetail.address }}</p>
+        <button @click="closeDetail">關閉</button>
+      </section>
     </div>
 
     <div v-if="showModal" class="form-overlay" @click.self="closeModal">

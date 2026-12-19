@@ -6,7 +6,8 @@ export const useCartStore = defineStore('cart', {
   state: () => ({
     items: [],
     loading: false,
-    error: null
+    error: null,
+    generation: 0
   }),
   
   getters: {
@@ -34,10 +35,13 @@ export const useCartStore = defineStore('cart', {
       if (!force && this.items.length > 0) return;
       
       this.loading = true;
+      const generation = this.generation;
       try {
         const response = await getCart();
+        if (generation !== this.generation) return;
         this.items = response.data.items || [];
       } catch (err) {
+        if (generation !== this.generation) return;
         // 修改點：如果是未登入(401)或身分不符(403，如賣家存取買家API)，自動清空購物車
         if (err.response?.status === 401 || err.response?.status === 403) {
           this.$reset();
@@ -45,12 +49,13 @@ export const useCartStore = defineStore('cart', {
           this.error = '無法載入購物車';
         }
       } finally {
-        this.loading = false;
+        if (generation === this.generation) this.loading = false;
       }
     },
 
     // 2. 加入購物車
     async addToCart(productId, quantity = 1) {
+      const generation = this.generation;
       try {
         await api.post('/cart', {
           product_id: productId, 
@@ -58,6 +63,7 @@ export const useCartStore = defineStore('cart', {
         });
 
         // 成功加入後，強制刷新以確保 Navbar 的紅點數字更新
+        if (generation !== this.generation) return { success: false };
         await this.fetchCart(true);
         return { success: true };
       } catch (err) {
@@ -71,12 +77,14 @@ export const useCartStore = defineStore('cart', {
     // 3. 更新數量 (保持你的樂觀更新邏輯)
     async updateQuantity(cartItemId, newQuantity) {
       if (newQuantity < 1) return;
+      const generation = this.generation;
       const oldItems = this.items.map(item => ({ ...item }));
       const item = this.items.find(i => i.cart_item_id === cartItemId);
       if (item) item.quantity = newQuantity;
       try {
         await updateCartItem(cartItemId, newQuantity);
       } catch (err) {
+        if (generation !== this.generation) return;
         this.items = oldItems; 
         alert(err.response?.data?.detail || '更新失敗，請重新載入購物車');
       }
@@ -84,11 +92,13 @@ export const useCartStore = defineStore('cart', {
 
     // 4. 刪除品項 (保持你的樂觀更新邏輯)
     async removeItem(cartItemId) {
+      const generation = this.generation;
       const oldItems = this.items.map(item => ({ ...item }));
       this.items = this.items.filter(i => i.cart_item_id !== cartItemId);
       try {
         await deleteCartItem(cartItemId);
       } catch (err) {
+        if (generation !== this.generation) return;
         this.items = oldItems; 
         this.error = '刪除失敗';
       }
@@ -96,6 +106,7 @@ export const useCartStore = defineStore('cart', {
 
     // 5. 重置 Store
     $reset() {
+      this.generation++;
       this.items = [];
       this.loading = false;
       this.error = null;

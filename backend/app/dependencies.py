@@ -32,6 +32,7 @@ async def _get_authenticated_user(request: Request, token: str, db: AsyncSession
         raise HTTPException(status_code=401, detail="角色已異動，請重新登入")
     request.state.user_id = user.user_id
     request.state.auth_version = user.token_version
+    request.state.auth_session_id = payload["sid"]
     return user
 
 
