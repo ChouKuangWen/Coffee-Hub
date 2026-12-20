@@ -1,13 +1,15 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useCartStore } from '@/stores/cart';
+import { useAuthStore } from '@/stores/auth';
 import api from "@/api";
 import { productImageSource } from '@/utils/productImage';
 
 const route = useRoute();
 const router = useRouter();
 const cartStore = useCartStore();
+const auth = useAuthStore();
 
 const product = ref(null);
 const imageFailed = ref(false);
@@ -15,25 +17,39 @@ const loading = ref(true);
 const cartLoading = ref(false); 
 const error = ref(null);
 const qty = ref(1); 
+let generation = 0;
+const canAdd = computed(() => auth.isLoggedIn && [2,3].includes(auth.user?.role_id)
+  && product.value?.is_active && product.value.owner_id !== auth.user.user_id
+  && Number.isSafeInteger(qty.value) && qty.value >= 1 && qty.value <= product.value.stock);
+watch(() => auth.identityEpoch, () => { cartLoading.value = false; });
 
 const fetchProduct = async () => {
+  const ticket = ++generation;
+  product.value = null;
+  error.value = null;
   loading.value = true;
+  cartLoading.value = false;
+  qty.value = 1;
   try {
     const res = await api.get(`/products/${route.params.id}`);
+    if (ticket !== generation) return;
     product.value = res.data;
     imageFailed.value = false;
     // 修正：如果庫存為 0，預設數量也要設為 0
     if (product.value.stock === 0) qty.value = 0;
   } catch (err) {
+    if (ticket !== generation) return;
     error.value = "找不到該商品或已下架";
   } finally {
-    loading.value = false;
+    if (ticket === generation) loading.value = false;
   }
 };
 
 const handleAddToCart = async () => {
   // 1. 基本安全檢查與防連點
-  if (cartLoading.value || !product.value || qty.value < 1) return;
+  if (cartLoading.value || !canAdd.value) return;
+  const epoch = auth.identityEpoch, view = generation;
+  const current = () => epoch === auth.identityEpoch && view === generation;
   
   const targetId = product.value.id || product.value.product_id;
   if (!targetId) {
@@ -46,28 +62,28 @@ const handleAddToCart = async () => {
   
   try {
     const result = await cartStore.addToCart(targetId, qty.value);
+    if (!current() || result.stale) return;
 
     if (result.success) {
-      // 3. 關鍵修正：成功後手動呼叫一次 fetchCart 確保 Navbar 數字立刻跳動
-      await cartStore.fetchCart();
-      
-      // 4. 提供更友善的導航選擇（取代單純的 alert）
-      if (confirm(`已成功加入 ${qty.value} 件商品！\n\n要立即前往購物車結帳嗎？`)) {
+      // Store 已同步購物車；只在原頁面與身分仍有效時提供導覽。
+      if (confirm(`已成功加入 ${qty.value} 件商品！\n\n要立即查看購物車嗎？`)) {
         router.push('/cart');
       }
     } else {
       alert(`加入失敗: ${result.message}`);
     }
   } catch (err) {
-    alert("系統忙碌中，請稍後再試");
+    if (current()) alert("系統忙碌中，請稍後再試");
   } finally {
     // 5. 解除鎖定
-    cartLoading.value = false;
+    if (current()) cartLoading.value = false;
   }
 };
 
 const goBack = () => router.back();
 onMounted(fetchProduct);
+watch(() => route.params.id, fetchProduct);
+onBeforeUnmount(() => { generation++; product.value = null; });
 
 const categoryText = computed(() => {
   if (!product.value) return '';
@@ -114,17 +130,18 @@ const categoryText = computed(() => {
           <p class="price">NT$ {{ product.price }}</p>
         </header>
 
+        <template v-if="auth.isLoggedIn && [2,3].includes(auth.user?.role_id)">
         <div class="action-bar" v-if="product.stock > 0">
           <div class="quantity-selector-wrapper">
             <button @click="qty > 1 ? qty-- : null" class="qty-btn" :disabled="cartLoading">-</button>
-            <input type="number" v-model.number="qty" min="1" :max="product.stock" class="qty-input">
+            <input type="number" v-model.number="qty" min="1" :max="product.stock" :disabled="cartLoading" class="qty-input">
             <button @click="qty < product.stock ? qty++ : null" class="qty-btn" :disabled="cartLoading">+</button>
           </div>
 
           <button
             class="add-cart-btn"
             @click="handleAddToCart"
-            :disabled="cartLoading || product.stock <= 0"
+            :disabled="cartLoading || !canAdd"
           >
             {{ cartLoading ? '處理中...' : '加入購物車' }}
           </button>
@@ -133,6 +150,9 @@ const categoryText = computed(() => {
         <div class="action-bar" v-else>
           <button class="add-cart-btn out-of-stock" disabled>暫時缺貨</button>
         </div>
+        <p v-if="product.owner_id === auth.user?.user_id">本人商品無法加入購物車。</p>
+        </template>
+        <router-link v-else-if="!auth.isLoggedIn" to="/login">登入後可加入購物車</router-link>
 
         <div class="specs-grid">
           <div class="spec-item" v-if="product.process_method">

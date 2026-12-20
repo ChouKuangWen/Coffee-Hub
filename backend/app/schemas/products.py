@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, field_validator, ConfigDict
+from pydantic import BaseModel, Field, field_validator, field_serializer, ConfigDict
 from typing import Optional, List
 from decimal import Decimal
 from enum import Enum
@@ -13,7 +13,7 @@ class ProductCategory(str, Enum):
 class ProductBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100, description="商品名稱")
     # 圖片相關 (使用 str 或 HttpUrl)
-    main_image: Optional[str] = Field(None, description="主圖 GCS URL")
+    main_image: Optional[str] = Field(None, max_length=512, description="主圖 URL")
     sub_images: Optional[List[str]] = Field(default_factory=list, description="副圖 URL 清單 (最多三張)")
     
     price: Decimal = Field(..., gt=0, max_digits=10, decimal_places=2, description="價格")
@@ -21,22 +21,33 @@ class ProductBase(BaseModel):
     product_category: ProductCategory = Field(default=ProductCategory.roasted_bean)
     
     # 產地與專業規格
-    continent: Optional[str] = None       #洲別
-    country: Optional[str] = None         #國家
-    region: Optional[str] = None          #產區
-    process_method: Optional[str] = None  #處理法
-    roast_level: Optional[str] = None     #烘焙度
-    variety: Optional[str] = None         #品種法
-    grade_size: Optional[str] = None      #等級/尺寸
-    harvest_year: Optional[str] = None    #採收年份
-    altitude: Optional[str] = None        #海拔
+    continent: Optional[str] = Field(None, max_length=20)
+    country: Optional[str] = Field(None, max_length=100)
+    region: Optional[str] = Field(None, max_length=100)
+    process_method: Optional[str] = Field(None, max_length=50)
+    roast_level: Optional[str] = Field(None, max_length=50)
+    variety: Optional[str] = Field(None, max_length=100)
+    grade_size: Optional[str] = Field(None, max_length=50)
+    harvest_year: Optional[str] = Field(None, max_length=20)
+    altitude: Optional[str] = Field(None, max_length=50)
     
     # 物理指標與描述
-    moisture_content: Optional[Decimal] = None   #含水率
-    density: Optional[int] = None                #密度
-    flavor_tags: Optional[str] = None            #風味
+    moisture_content: Optional[Decimal] = Field(None, max_digits=4, decimal_places=2)
+    density: Optional[int] = Field(None, ge=-2147483648, le=2147483647, strict=True)
+    flavor_tags: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None            #描述
-    is_active: bool = True                       #是否已上架
+    is_active: bool = Field(True, strict=True)
+
+    @field_serializer('price', when_used='json')
+    def money(self, value):
+        return format(value, '.2f')
+
+    @field_validator('name')
+    @classmethod
+    def nonblank_name(cls, value):
+        if not value.strip():
+            raise ValueError('商品名稱不可為空白')
+        return value
 
     # 核心邏輯：限制副圖數量最多 3 張
     @field_validator('sub_images')
@@ -48,39 +59,54 @@ class ProductBase(BaseModel):
 
 # 建立商品時使用的 schema（要送到後端）
 class ProductCreate(ProductBase):
-    owner_id: Optional[int] = None  # 後端可自動帶入 current_user.id
+    model_config = ConfigDict(extra='forbid')
 
 # 回傳商品資料用（包含 ID）
-class ProductRead(ProductBase):
+class PublicProduct(ProductBase):
     product_id: int
     owner_id: int
-    sales_count: int = 0
-    owner_email: Optional[str] = None   #  可選：回傳整個使用者物件（含 email）
+
+    @field_validator('sub_images', mode='before')
+    @classmethod
+    def image_list(cls, value):
+        return value or []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# 相同欄位形狀，管理 DTO 可包含下架商品，但不增加會員欄位。
+class ProductRead(PublicProduct):
+    pass
 
 # 商品更新時使用（允許部分欄位）
 class ProductUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     price: Optional[Decimal] = Field(None, gt=0, max_digits=10, decimal_places=2)
-    main_image: Optional[str] = None
+    main_image: Optional[str] = Field(None, max_length=512)
     sub_images: Optional[List[str]] = None
     stock: Optional[int] = Field(None, ge=0, le=2147483647, strict=True)
     product_category: Optional[ProductCategory] = None
-    continent: Optional[str] = None
-    country: Optional[str] = None
-    region: Optional[str] = None
-    process_method: Optional[str] = None
-    roast_level: Optional[str] = None
-    variety: Optional[str] = None
-    grade_size: Optional[str] = None
-    harvest_year: Optional[str] = None
-    altitude: Optional[str] = None
-    moisture_content: Optional[Decimal] = None
-    density: Optional[int] = None
-    flavor_tags: Optional[str] = None
+    continent: Optional[str] = Field(None, max_length=20)
+    country: Optional[str] = Field(None, max_length=100)
+    region: Optional[str] = Field(None, max_length=100)
+    process_method: Optional[str] = Field(None, max_length=50)
+    roast_level: Optional[str] = Field(None, max_length=50)
+    variety: Optional[str] = Field(None, max_length=100)
+    grade_size: Optional[str] = Field(None, max_length=50)
+    harvest_year: Optional[str] = Field(None, max_length=20)
+    altitude: Optional[str] = Field(None, max_length=50)
+    moisture_content: Optional[Decimal] = Field(None, max_digits=4, decimal_places=2)
+    density: Optional[int] = Field(None, ge=-2147483648, le=2147483647, strict=True)
+    flavor_tags: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None
-    is_active: Optional[bool] = None
+    is_active: Optional[bool] = Field(None, strict=True)
+
+    @field_validator('name')
+    @classmethod
+    def nonblank_name(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError('商品名稱不可為空白')
+        return value
 
     @field_validator('name', 'price', 'stock', 'product_category', 'is_active')
     @classmethod
@@ -96,11 +122,11 @@ class ProductUpdate(BaseModel):
             raise ValueError('副圖數量最多只能上傳 3 張')
         return v
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, extra='forbid')
 
 # 前台公開列表 (含完整分頁資訊)
 class ProductPublicResponse(BaseModel):
-    items: List[ProductRead]
+    items: List[PublicProduct]
     total: int
     page: int
     limit: int
@@ -110,4 +136,31 @@ class ProductPublicResponse(BaseModel):
 class ProductDashboardResponse(BaseModel):
     items: List[ProductRead]
     total: int
+    page: int
+    limit: int
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProductPageQuery(BaseModel):
+    page: int = Field(1, ge=1)
+    limit: int = Field(25, ge=1, le=100)
+    model_config = ConfigDict(extra='forbid')
+
+
+class ProductPublicQuery(ProductPageQuery):
+    category: Optional[str] = None
+    country: Optional[str] = Field(None, max_length=100)
+    roast_level: Optional[str] = Field(None, max_length=50)
+    sort_by_sales: bool = False
+
+    @field_validator('category', 'country', 'roast_level', mode='before')
+    @classmethod
+    def empty_filter(cls, value):
+        return value.strip() or None if isinstance(value, str) else value
+
+    @field_validator('category')
+    @classmethod
+    def category_filter(cls, value):
+        if value is not None:
+            return ProductCategory(value).value
+        return value

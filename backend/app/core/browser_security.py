@@ -81,7 +81,8 @@ async def browser_security(request, call_next):
         except Exception as exc:
             logger.error("security_audit_unavailable request_id=%s error=%s", getattr(request.state, "request_id", None), type(exc).__name__)
             response = JSONResponse({"detail":"Security audit unavailable; retry later", "code": "AUDIT_UNAVAILABLE", "request_id": getattr(request.state, "request_id", None)}, status_code=503)
-    if request.url.path.startswith(("/auth", "/users", "/audit-logs", "/orders", "/order_items")):
+    if request.url.path.startswith(("/auth", "/users", "/audit-logs", "/orders", "/order_items", "/upload", "/cart")) or (
+            request.url.path.startswith('/products') and (request.method != 'GET' or request.url.path.rstrip('/') == '/products/dashboard')):
         response.headers["Cache-Control"] = "no-store"
     return response
 

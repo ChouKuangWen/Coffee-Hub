@@ -1,0 +1,83 @@
+{
+  "phase": "Phase 2 storefront acceptance",
+  "date": "2026-12-20",
+  "base_commit": "95f4fff540532082480fb95cfc4b1c3d098b6095",
+  "scope": [
+    "Batch 1 products and public browsing",
+    "Batch 2 Local/GCS compatibility and ImageAsset",
+    "Batch 3 cart and single-Seller selection; checkout disabled"
+  ],
+  "environment": {
+    "docker": "28.3.2",
+    "compose": "2.39.1",
+    "mysql": "8.0.46",
+    "nginx": "1.25.5",
+    "chrome": "159.0.8154.108",
+    "edge": "159.0.4402.55",
+    "isolation": "Dedicated Compose project, MySQL volume, host image directory and fictional accounts; localhost HTTPS with pinned test certificate."
+  },
+  "results": {
+    "windows_backend_unit": {
+      "pass": 254,
+      "skipped": 5
+    },
+    "linux_backend_unit": {
+      "pass": 257,
+      "skipped": 2
+    },
+    "mysql_integration": {
+      "pass": 8
+    },
+    "frontend_tests": {
+      "pass": 76
+    },
+    "chrome_https_checks": {
+      "pass": 28
+    },
+    "edge_https_checks": {
+      "pass": 28
+    },
+    "docker_nginx_persistence_checks": {
+      "pass": 20
+    },
+    "frontend_build": "PASS",
+    "compose_config": "PASS",
+    "git_diff_check": "PASS",
+    "final_failures": 0
+  },
+  "skip_explanation": "Missing legacy JWT fixture and platform-specific cases are SKIPPED, not PASS. Linux Local Storage cases are included in the Linux unit total.",
+  "validated": [
+    "Migration 006 safety, trusted legacy compatibility and unknown-source rejection on isolated MySQL",
+    "Image references and hashes survive actual recreation of all three dedicated containers without reupload",
+    "Nginx media restrictions and Linux descriptor/symlink safety",
+    "Authentication, ownership, cart concurrency, rollback and stale-response regression",
+    "No API-20 requests in the browser Phase 2 flow"
+  ],
+  "final_fixes": [
+    "Docker Desktop bind mounts without RENAME_NOREPLACE support use atomic no-replace same-filesystem hard-link publication; no overwriting rename fallback.",
+    "Rename fault injection targets the shared storage operation on Windows and Linux."
+  ],
+  "not_run": [
+    "Real GCS cloud acceptance",
+    "Android Chrome physical device",
+    "iPhone Safari physical device",
+    "Production deployment",
+    "Browser network-failure injection"
+  ],
+  "evidence": {
+    "local_temporary_directory": "C:\\Users\\user\\AppData\\Local\\Temp\\coffeehub-phase2-accept-6yrts1b4\\evidence",
+    "files": [
+      "summary.json",
+      "source-manifest.json",
+      "backend-unit.xml",
+      "backend-linux-unit.xml",
+      "mysql-integration.xml",
+      "chrome.json",
+      "edge.json",
+      "runtime.json"
+    ],
+    "accepted_source_manifest_sha256": "e07933ed85e616ae8ccf17058fbff8b271c64e7cbe67ac2287930a58ea447e85",
+    "source_manifest_scope": "43 Phase 2 code/config/test files; this acceptance summary is additional documentation. Raw artifacts, browser profiles, credentials and images are not committed."
+  },
+  "conclusion": "Ready for a Phase 2 code commit; this does not certify all deployment/cloud/device environments. No Phase 3 implementation."
+}

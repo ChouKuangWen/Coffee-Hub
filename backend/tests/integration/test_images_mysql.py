@@ -1,5 +1,6 @@
 """Batch 5：真實隔離 MySQL＋記憶體 GCS 替身；不是實際 GCS 整合驗證。"""
 import asyncio
+import importlib.util
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -86,6 +87,8 @@ async def _scenario(env, monkeypatch):
     monkeypatch.setattr(image_service, 'gcs_storage', fake)
     now = [datetime.now(timezone.utc).replace(tzinfo=None)]
     monkeypatch.setattr(image_service, '_now', lambda: now[0])
+    from app.services import audit_log_service
+    monkeypatch.setattr(audit_log_service, 'now', lambda: now[0])
     for key, value in {'APP_ENV':'test', 'IMAGE_STORAGE_ENABLED':True, 'GCS_IMAGE_BUCKET':'coffeehub-test-only',
                        'IMAGE_DELETE_ENABLED':False}.items():
         monkeypatch.setattr(image_service.settings, key, value, raising=False)
@@ -100,6 +103,25 @@ async def _scenario(env, monkeypatch):
                     if statement.strip():
                         await conn.execute(text(statement))
             assert (await conn.execute(text("SELECT COUNT(*) FROM schema_migrations WHERE version='004_image_assets'"))).scalar_one() == 1
+        migration_spec = importlib.util.spec_from_file_location('image_storage_migration', '../database/migrations/006_image_storage.py')
+        migration = importlib.util.module_from_spec(migration_spec)
+        migration_spec.loader.exec_module(migration)
+        async with engine.connect() as conn:
+            assert (await migration.migrate(conn))['rows'] == 0
+            from sqlalchemy.ext.asyncio import AsyncConnection
+            original_execute = AsyncConnection.execute
+            async def fail_index(connection, statement, *args, **kwargs):
+                if connection is conn and 'ADD UNIQUE KEY uq_image_asset_object' in str(statement):
+                    raise RuntimeError('simulated DDL interruption')
+                return await original_execute(connection, statement, *args, **kwargs)
+            with monkeypatch.context() as patch:
+                patch.setattr(AsyncConnection,'execute',fail_index)
+                with pytest.raises(RuntimeError,match='DDL interruption'):
+                    await migration.migrate(conn,apply=True)
+            await conn.rollback()
+            assert (await conn.execute(text("SELECT COUNT(*) FROM schema_migrations WHERE version='006_image_storage'"))).scalar_one() == 0
+            await migration.migrate(conn, apply=True)
+            await migration.migrate(conn, apply=True)
         async with fresh.begin() as conn:
             script = Path('../database/init.sql').read_text(encoding='utf-8')
             script = '\n'.join(line for line in script.splitlines() if not line.lstrip().startswith('--'))
@@ -145,7 +167,7 @@ async def _scenario(env, monkeypatch):
             p2=check(await s2.post('/products/',json={'name':'two','price':'20','stock':10}),201)
 
             async def upload(c=s1, pid=p1['product_id'], data=png, mime='image/png'):
-                return await c.post('/upload/',data={'product_id':str(pid)},files={'file':('../../unsafe.svg',data,mime)})
+                return await c.post('/upload/',data={'product_id':str(pid)},files={'file':('../../unsafe.png',data,mime)})
 
             check(await upload(visitor),401)
             check(await upload(buyer),403)
@@ -157,16 +179,16 @@ async def _scenario(env, monkeypatch):
             old=check(await upload())
             assert old['filename'].endswith('.png') and '/' not in old['filename']
             check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':old['image_url']}))
-            check(await s2.patch(f"/products/{p2['product_id']}",json={'main_image':old['image_url']}),403)
-            check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':'https://example.com/unverified.png'}),403)
+            check(await s2.patch(f"/products/{p2['product_id']}",json={'main_image':old['image_url']}),409)
+            check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':'https://example.com/unverified.png'}),409)
             check(await s1.patch(f"/products/{p1['product_id']}",json={'sub_images':[old['image_url']]*4}),422)
             check(await s1.patch(f"/products/{p1['product_id']}",json={'sub_images':[old['image_url']]}),422)
             extra=[check(await upload()) for _ in range(3)]
             check(await s1.patch(f"/products/{p1['product_id']}",json={'sub_images':[i['image_url'] for i in extra]}))
             assert len(check(await s1.get(f"/products/{p1['product_id']}"))['sub_images'])==3
-            # GCS 已寫入但回應遺失：只留下持久 uploading 候選，原圖不變。
+            # GCS 已寫入但回應遺失：保留 uploading 意圖，不套用解除引用的清理期限。
             fake.fail_upload_after_store=True
-            check(await upload(),502)
+            check(await upload(),503)
             fake.fail_upload_after_store=False
             async with sessions() as db:
                 orphan=(await db.execute(select(ImageAsset).where(ImageAsset.state=='uploading'))).scalar_one()
@@ -179,8 +201,8 @@ async def _scenario(env, monkeypatch):
                 check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':new['image_url']}),500)
             assert check(await s1.get(f"/products/{p1['product_id']}"))['main_image']==old['image_url']
             assert (await asset(old['image_id'])).cleanup_after is None
-            assert (await asset(new['image_id'])).cleanup_after is not None
-            # 上傳成功但 READY 審計／DB 階段失敗，亦必須留下可回收意圖。
+            assert (await asset(new['image_id'])).cleanup_after is None
+            # 上傳成功但 READY 審計／DB 階段失敗，仍須保留可追查意圖。
             original_audit=image_service._audit
 
             async def fail_ready(db,request,actor_id,action,*args,**kwargs):
@@ -190,17 +212,17 @@ async def _scenario(env, monkeypatch):
 
             with monkeypatch.context() as patch:
                 patch.setattr(image_service,'_audit',fail_ready)
-                check(await upload(),502)
+                check(await upload(),503)
             assert check(await s1.get(f"/products/{p1['product_id']}"))['main_image']==old['image_url']
             check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':new['image_url']}))
             old_asset=await asset(old['image_id'])
-            assert old_asset.cleanup_after>=now[0]+timedelta(days=7)
+            assert old_asset.cleanup_after>=now[0]+timedelta(days=30)
             old_key=(old_asset.bucket,old_asset.object_name)
             check(await admin.post('/upload/cleanup',json={'dry_run':False}),403)
             monkeypatch.setattr(image_service.settings,'IMAGE_DELETE_ENABLED',True)
             assert check(await admin.post('/upload/cleanup',json={'dry_run':False}))['candidates']==0
             assert old_key in fake.objects
-            print('PASS upload and association authorization / spoof-size-count rejection / verified 1+3 images / failure preserves original / default delete gate / 7-day grace')
+            print('PASS upload and association authorization / spoof-size-count rejection / verified 1+3 images / failure preserves original / default delete gate / 30-day grace')
 
             # 模擬既有共享引用，即使其他商品已下架也不得清理。
             async with sessions() as db:
@@ -208,12 +230,13 @@ async def _scenario(env, monkeypatch):
                 other.main_image=old['image_url']
                 other.is_active=False
                 await db.commit()
-            now[0]+=timedelta(days=8)
+            now[0]+=timedelta(days=31)
             check(await admin.post('/upload/cleanup',json={'dry_run':True}))
             assert fake.deletes==[]
             check(await admin.post('/upload/cleanup',json={'dry_run':False}))
             assert old_key in fake.objects
-            assert (await asset(orphan_id)).state=='deleted'
+            assert (await asset(orphan_id)).state=='uploading'
+            assert (await asset(orphan_id)).cleanup_after is None
             assert (await asset(old['image_id'])).cleanup_after is None
             # 移除共享引用後重新計算安全期；保留標記亦必須阻擋刪除。
             check(await admin.patch(f"/products/{p2['product_id']}",json={'main_image':None}))
@@ -221,7 +244,7 @@ async def _scenario(env, monkeypatch):
                 held=await db.get(ImageAsset,old['image_id'])
                 held.is_held=True
                 await db.commit()
-            now[0]+=timedelta(days=8)
+            now[0]+=timedelta(days=31)
             check(await admin.post('/upload/cleanup',json={'dry_run':False}))
             assert old_key in fake.objects
             async with sessions() as db:
@@ -238,14 +261,16 @@ async def _scenario(env, monkeypatch):
             now[0]+=timedelta(hours=25)
             check(await admin.post('/upload/cleanup',json={'dry_run':False}))
             assert old_key not in fake.objects and (await asset(old['image_id'])).state=='deleted'
-            check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':old['image_url']}),403)
-            print('PASS shared inactive references / orphan upload compensation / hold protection / persistent 24h retry / generation delete / deleted association rejection')
+            check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':old['image_url']}),409)
+            print('PASS shared inactive references / orphan intent retained without auto-delete / hold protection / persistent 24h retry / generation delete / deleted association rejection')
 
             # 遠端刪除成功但 DB 審計失敗，持久 deleting 意圖可在 NotFound 後完成。
             pending=check(await upload())
+            check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':pending['image_url']}))
+            check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':new['image_url']}))
             pending_asset=await asset(pending['image_id'])
             pending_key=(pending_asset.bucket,pending_asset.object_name)
-            now[0]+=timedelta(days=8)
+            now[0]+=timedelta(days=31)
             original_audit=image_service._audit
 
             async def fail_complete(db,request,actor_id,action,*args,**kwargs):
@@ -261,19 +286,26 @@ async def _scenario(env, monkeypatch):
             check(await admin.post('/upload/cleanup',json={'dry_run':False}))
             assert (await asset(pending['image_id'])).state=='deleted'
             # generation 或 GCS 保留狀態不符時，不得刪除遠端物件。
-            protected=[check(await upload()) for _ in range(2)]
+            protected=[check(await upload()) for _ in range(3)]
+            for item in protected:
+                check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':item['image_url']}))
+            check(await s1.patch(f"/products/{p1['product_id']}",json={'main_image':new['image_url']}))
             protected_assets=[await asset(item['image_id']) for item in protected]
-            changed,remote_held=protected_assets
+            changed,remote_held,missing_generation=protected_assets
+            async with sessions() as db:
+                incomplete=await db.get(ImageAsset,missing_generation.image_id)
+                incomplete.generation=None
+                await db.commit()
             fake.objects[changed.bucket,changed.object_name]['generation']+=1000
             fake.objects[remote_held.bucket,remote_held.object_name]['held']=True
-            now[0]+=timedelta(days=8)
+            now[0]+=timedelta(days=31)
             assert check(await admin.post('/upload/cleanup',json={'dry_run':False}))['failed']>=2
             for protected_asset in protected_assets:
                 assert (protected_asset.bucket,protected_asset.object_name) in fake.objects
             # 下架／停用只移除公開輸出，已關聯物件保持正常。
             check(await buyer.post('/cart',json={'product_id':p1['product_id'],'quantity':1}),201)
             check(await s1.delete(f"/products/{p1['product_id']}"),204)
-            check(await visitor.get(f"/products/{p1['product_id']}"),403)
+            check(await visitor.get(f"/products/{p1['product_id']}"),404)
             assert p1['product_id'] not in [p['product_id'] for p in check(await visitor.get('/products'))['items']]
             assert check(await buyer.get('/cart'))['items'][0]['product']['main_image'] is None
             new_asset=await asset(new['image_id'])

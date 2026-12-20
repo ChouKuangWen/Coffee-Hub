@@ -134,9 +134,10 @@ async def _scenario(env, monkeypatch):
             p1 = check(await s1.post('/products/', json={'name':'one','price':'10.50','stock':30}), 201)
             p2 = check(await s2.post('/products/', json={'name':'two','price':'5','stock':30}), 201)
 
-            async def order(c=a, mixed=True):
+            async def order(c=a, mixed=True, source=None):
                 entries = []
-                for p, quantity in [(p1,2), (p2,3)] if mixed else [(p1,2)]:
+                selected = [(source,2)] if source is not None else ([(p1,2),(p2,3)] if mixed else [(p1,2)])
+                for p, quantity in selected:
                     item = check(await c.post('/cart', json={'product_id':p['product_id'],'quantity':quantity}), 201)
                     entries.append({'cart_item_id':item['cart_item_id'],'quantity':item['quantity']})
                 created = check(await c.post('/orders/', json={'checkout_key':str(uuid4()),'items':entries}))
@@ -231,7 +232,7 @@ async def _scenario(env, monkeypatch):
             check(await ship(single,s2), 403)
             check(await ship(single,s1))
             assert check(await admin.patch(f'/orders/{single}/status', json={'status':'已完成'}))['status'] == '已完成'
-            seller_buy = await order(c=s1)
+            seller_buy = await order(c=s1,source=p2)
             seller_request = await request(seller_buy,c=s1)
             check(await review(seller_request))
             legacy = await request(1)

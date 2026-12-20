@@ -148,7 +148,8 @@ async def _scenario(env, monkeypatch):
             check(await admin.get('/cart'), 403)
             for invalid in ({"stock": -1}, {"stock": 1.5}, {"price": "0"}, {"price": "NaN"}, {"price": "1.001"}, {"stock": None}, {"price": None}):
                 check(await s1.patch(f"/products/{p1['product_id']}", json=invalid), 422)
-            check(await admin.patch(f"/products/{p1['product_id']}", json={"stock": 10}), 200)
+            check(await admin.patch(f"/products/{p1['product_id']}", json={"stock": 10}), 403)
+            check(await s1.patch(f"/products/{p1['product_id']}", json={"stock": 10}), 200)
             # 必要商品審計失敗也不能保存異動。
             with monkeypatch.context() as patch:
                 patch.setattr(product_service, "record_required_action", AsyncMock(side_effect=RuntimeError("audit unavailable")))
@@ -233,7 +234,7 @@ async def _scenario(env, monkeypatch):
             check(await s1.delete(f"/products/{p1['product_id']}"), 204)
             assert check(await a.get(f'/order_items/by_order/{order_id}'))['items'] == details
             async with client() as visitor:
-                check(await visitor.get(f"/products/{p1['product_id']}"), 403)
+                check(await visitor.get(f"/products/{p1['product_id']}"), 404)
                 assert p1['product_id'] not in [p['product_id'] for p in check(await visitor.get('/products'))['items']]
             check(await s1.patch(f"/products/{p1['product_id']}", json={'is_active': True}))
             print('PASS products/ownership/audit, cart CRUD/no reservation, atomic checkout/rollback, snapshots, mixed-Seller read isolation, replay')
@@ -265,9 +266,19 @@ async def _scenario(env, monkeypatch):
             before = await snapshot()
             check(await loser.post('/orders/', json=payload(good, failed_cart)), 409)
             assert await snapshot() == before
-            # Seller 作為買家仍能讀本人完整混合訂單。
-            sc1, sc2 = await add(s1, p1, 1), await add(s1, p2, 1)
-            seller_purchase = check(await s1.post('/orders/', json=payload(sc1, sc2)))
+            # 歷史混合單保留雙身分查閱證據，但不能再透過新加車 API 自購。
+            check(await s1.post('/cart',json={'product_id':p1['product_id'],'quantity':1}),403)
+            async with sessions() as db:
+                historical = Orders(user_id=identities['seller1']['user_id'],
+                    total=Decimal(p1['price'])+Decimal(p2['price']))
+                db.add(historical)
+                await db.flush()
+                for product_row in (p1,p2):
+                    db.add(OrderItems(order_id=historical.order_id,product_id=product_row['product_id'],
+                        product_name=product_row['name'],seller_id=product_row['owner_id'],
+                        quantity=1,price=Decimal(product_row['price'])))
+                await db.commit()
+                seller_purchase = {'order_id':historical.order_id}
             assert 'total' in check(await s1.get(f"/orders/{seller_purchase['order_id']}"))
             assert len(check(await s1.get(f"/order_items/by_order/{seller_purchase['order_id']}"))['items']) == 2
             sale_view = check(await s1.get(f"/orders/{seller_purchase['order_id']}?sales=true"))
@@ -277,18 +288,19 @@ async def _scenario(env, monkeypatch):
             print('PASS inactive/stale cart, insufficient entire-order rollback, parallel stock 5 / two requests 3, Seller buyer view')
 
             # 購物車回應尚未讀取完成時，轉單須等待同一買家的鎖。
-            from app.api import cart as cart_api
+            from app.services import cart_service
             race_item = await add(b, await product(s2, 'cart response race'), 1)
             entered, release = asyncio.Event(), asyncio.Event()
-            original_read = cart_api._read_item
+            original_product = cart_service._product
 
-            async def paused_read(db, item_id):
+            async def paused_product(db, product_id, quantity, actor_id):
+                product_row = await original_product(db,product_id,quantity,actor_id)
                 entered.set()
                 await release.wait()
-                return await original_read(db, item_id)
+                return product_row
 
             with monkeypatch.context() as patch:
-                patch.setattr(cart_api, '_read_item', paused_read)
+                patch.setattr(cart_service, '_product', paused_product)
                 update_task = asyncio.create_task(b.patch(f"/cart/{race_item['cart_item_id']}", json={'quantity': 1}))
                 checkout_task = None
                 try:

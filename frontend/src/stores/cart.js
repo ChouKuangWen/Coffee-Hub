@@ -1,115 +1,144 @@
 import { defineStore } from 'pinia';
-// 匯入 api 實例(axios) 以及封裝好的函式
 import api, { getCart, updateCartItem, deleteCartItem } from '@/api';
+import { useAuthStore } from './auth';
+import { cartAmount, cartEligible } from '../utils/cart.js';
+
+const identity = () => {
+  const auth = useAuthStore();
+  return auth.isLoggedIn && [2, 3].includes(auth.user?.role_id)
+    ? `${auth.user.user_id}:${auth.user.role_id}:${auth.identityEpoch}` : '';
+};
+const failureMessage = err => {
+  const detail = err.response?.data?.detail;
+  return typeof detail === 'string' ? detail : (Array.isArray(detail) ? detail[0]?.msg : null)
+    || '操作未能確認成功，請重新載入購物車後再試。';
+};
 
 export const useCartStore = defineStore('cart', {
-  state: () => ({
-    items: [],
-    loading: false,
-    error: null,
-    generation: 0
-  }),
-  
+  state: () => ({ items: [], loading: false, busy: false, error: null, generation: 0,
+    readSequence: 0, serverTotal: 0, selectedIds: [], selectedSeller: null }),
   getters: {
-    // 計算總件數
-    totalItems: (state) => {
-      if (!Array.isArray(state.items)) return 0;
-      return state.items.reduce((sum, item) => sum + item.quantity, 0);
-    },
-
-    // 計算總金額 (加入可選鏈 ?. 避免 product 資料尚未載入時報錯)
-    totalAmount: (state) => {
-      if (!Array.isArray(state.items)) return 0;
-      return state.items.reduce((sum, item) => {
-        const price = item.product?.price || 0;
-        return sum + (item.quantity * price);
-      }, 0);
-    },
+    totalItems: state => state.items.reduce((sum, item) => sum + item.quantity, 0),
+    totalAmount: state => cartAmount(state.items),
+    selectedItems: state => state.items.filter(item => state.selectedIds.includes(item.cart_item_id)),
+    selectedAmount() { return cartAmount(this.selectedItems); },
+    groups: state => {
+      const groups = new Map();
+      for (const item of state.items) {
+        const owner = item.product?.owner_id;
+        const sellerId = Number.isSafeInteger(owner) && owner > 0 ? owner : null;
+        if (!groups.has(sellerId)) groups.set(sellerId, { sellerId, items: [] });
+        groups.get(sellerId).items.push(item);
+      }
+      return [...groups.values()];
+    }
   },
-
   actions: {
-    // 1. 取得購物車：微調 fetch 邏輯
+    eligible(item) { return cartEligible(item, useAuthStore().user?.user_id); },
+    _current(generation, owner) { return generation === this.generation && owner !== '' && identity() === owner; },
+    _pruneSelection() {
+      const allowed = this.items.filter(item => this.selectedIds.includes(item.cart_item_id) && this.eligible(item));
+      this.selectedSeller = allowed.length ? allowed[0].product.owner_id : null;
+      this.selectedIds = allowed.filter(item => item.product.owner_id === this.selectedSeller).map(item => item.cart_item_id);
+    },
+    clearSelection() { this.selectedIds = []; this.selectedSeller = null; },
+    toggleItem(id) {
+      const item = this.items.find(row => row.cart_item_id === id);
+      if (this.busy || !this.eligible(item)) return;
+      if (this.selectedIds.includes(id)) this.selectedIds = this.selectedIds.filter(value => value !== id);
+      else {
+        if (this.selectedSeller !== item.product.owner_id) this.clearSelection();
+        this.selectedSeller = item.product.owner_id;
+        this.selectedIds.push(id);
+      }
+      this._pruneSelection();
+    },
+    selectSeller(sellerId) {
+      if (this.busy) return;
+      this.selectedIds = this.items.filter(item => item.product?.owner_id === sellerId && this.eligible(item))
+        .map(item => item.cart_item_id);
+      this.selectedSeller = this.selectedIds.length ? sellerId : null;
+    },
     async fetchCart(force = false) {
-      // 修改點：如果不是強制刷新，且已經有資料，才攔截。
-      // 這樣當 Login.vue 呼叫 fetchCart(true) 時，能確保一定會向後端拿最新資料。
-      if (!force && this.items.length > 0) return;
-      
-      this.loading = true;
-      const generation = this.generation;
+      if (!identity()) { this.$reset(); return false; }
+      if (this.busy) return false;
+      if (!force && this.items.length) return true;
+      const generation = this.generation, owner = identity(), read = ++this.readSequence;
+      this.loading = true; this.error = null;
       try {
-        const response = await getCart();
-        if (generation !== this.generation) return;
-        this.items = response.data.items || [];
+        const { data } = await getCart();
+        if (!this._current(generation, owner) || read !== this.readSequence) return false;
+        this.items = data.items;
+        this.serverTotal = data.total;
+        this._pruneSelection();
+        return true;
       } catch (err) {
-        if (generation !== this.generation) return;
-        // 修改點：如果是未登入(401)或身分不符(403，如賣家存取買家API)，自動清空購物車
-        if (err.response?.status === 401 || err.response?.status === 403) {
-          this.$reset();
-        } else {
-          this.error = '無法載入購物車';
-        }
+        if (!this._current(generation, owner) || read !== this.readSequence) return false;
+        if ([401,403].includes(err.response?.status)) this.$reset();
+        else this.error = failureMessage(err);
+        return false;
       } finally {
-        if (generation === this.generation) this.loading = false;
+        if (this._current(generation, owner) && read === this.readSequence) this.loading = false;
       }
     },
-
-    // 2. 加入購物車
-    async addToCart(productId, quantity = 1) {
-      const generation = this.generation;
+    async _mutate(send, apply, refresh = false) {
+      if (!identity() || this.busy) return { success: false, stale: !identity(), message: '購物車處理中，請稍候。' };
+      const generation = this.generation, owner = identity();
+      this.busy = true; this.loading = false; this.error = null; this.readSequence++;
       try {
-        await api.post('/cart', {
-          product_id: productId, 
-          quantity: quantity
-        });
-
-        // 成功加入後，強制刷新以確保 Navbar 的紅點數字更新
-        if (generation !== this.generation) return { success: false };
-        await this.fetchCart(true);
+        const response = await send();
+        if (!this._current(generation, owner)) return { success: false, stale: true };
+        apply(response?.data);
+        this.serverTotal = this.items.length;
+        if (refresh) {
+          // A product-detail POST may be the first cart operation after login.
+          // Its single-item response is not a complete cart snapshot.
+          try {
+            const { data } = await getCart();
+            if (!this._current(generation, owner)) return { success: false, stale: true };
+            this.items = data.items;
+            this.serverTotal = data.total;
+          } catch (err) {
+            if (!this._current(generation, owner)) return { success: false, stale: true };
+            if ([401,403].includes(err.response?.status)) {
+              this.$reset();
+              return { success: false, stale: true };
+            }
+            this.error = '商品已加入，但完整購物車尚未重新載入，請稍後重新整理。';
+          }
+        }
+        this._pruneSelection();
         return { success: true };
       } catch (err) {
-        return {
-          success: false,
-          message: err.response?.data?.detail?.[0]?.msg || '加入失敗，請稍後再試' 
-        };
-      }
+        if (!this._current(generation, owner)) return { success: false, stale: true };
+        const message = failureMessage(err);
+        if (err.response?.status === 401 || err.response?.data?.code === 'ROLE_FORBIDDEN') this.$reset();
+        else this.error = message;
+        return { success: false, message };
+      } finally { if (this._current(generation, owner)) this.busy = false; }
     },
-
-    // 3. 更新數量 (保持你的樂觀更新邏輯)
-    async updateQuantity(cartItemId, newQuantity) {
-      if (newQuantity < 1) return;
-      const generation = this.generation;
-      const oldItems = this.items.map(item => ({ ...item }));
-      const item = this.items.find(i => i.cart_item_id === cartItemId);
-      if (item) item.quantity = newQuantity;
-      try {
-        await updateCartItem(cartItemId, newQuantity);
-      } catch (err) {
-        if (generation !== this.generation) return;
-        this.items = oldItems; 
-        alert(err.response?.data?.detail || '更新失敗，請重新載入購物車');
-      }
+    async addToCart(productId, quantity = 1) {
+      return this._mutate(() => api.post('/cart', { product_id: productId, quantity }), item => {
+        const index = this.items.findIndex(row => row.cart_item_id === item.cart_item_id);
+        if (index < 0) this.items.push(item); else this.items[index] = item;
+      }, true);
     },
-
-    // 4. 刪除品項 (保持你的樂觀更新邏輯)
-    async removeItem(cartItemId) {
-      const generation = this.generation;
-      const oldItems = this.items.map(item => ({ ...item }));
-      this.items = this.items.filter(i => i.cart_item_id !== cartItemId);
-      try {
-        await deleteCartItem(cartItemId);
-      } catch (err) {
-        if (generation !== this.generation) return;
-        this.items = oldItems; 
-        this.error = '刪除失敗';
-      }
+    async updateQuantity(id, quantity) {
+      if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2147483647) return { success: false };
+      return this._mutate(() => updateCartItem(id, quantity), item => {
+        const index = this.items.findIndex(row => row.cart_item_id === id);
+        if (index >= 0) this.items[index] = item;
+      });
     },
-
-    // 5. 重置 Store
+    async removeItem(id) {
+      return this._mutate(() => deleteCartItem(id), () => {
+        this.items = this.items.filter(row => row.cart_item_id !== id);
+      });
+    },
     $reset() {
-      this.generation++;
-      this.items = [];
-      this.loading = false;
-      this.error = null;
+      this.generation++; this.readSequence++;
+      this.items = []; this.serverTotal = 0; this.loading = this.busy = false; this.error = null;
+      this.clearSelection();
     }
   }
 });

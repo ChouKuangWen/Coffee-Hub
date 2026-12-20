@@ -1,8 +1,10 @@
 <script setup>
 import { useRouter } from 'vue-router'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import axios from 'axios'
 import api from "@/api";
+import { usePublicProducts } from '@/composables/usePublicProducts';
+const { products, currentPage, totalProducts, hasMore, loadingMore, catalogError, load, dispose } = usePublicProducts(api);
 import { productImageSource } from '@/utils/productImage';
 
 const router = useRouter()
@@ -11,13 +13,7 @@ const user = ref(null)
 const loading = ref(true)
 
 // 產品與分頁狀態
-const products = ref([])        // 存放後端回傳的產品
 const failedImages = ref(new Set())
-const currentPage = ref(1)      // 目前頁碼
-const pageSize = ref(8)         // 每頁顯示幾筆
-const totalProducts = ref(0)    // 總商品數
-const hasMore = ref(true)       // 是否還有更多
-const loadingMore = ref(false)  // 載入狀態
 
 // 篩選條件
 const filters = ref({
@@ -42,52 +38,10 @@ const fetchCurrentUser = async () => {
 }
 
 // 資料抓取邏輯 (支援分頁與篩選)
-const fetchProducts = async (isLoadMore = false) => {
-  if (loadingMore.value) return
-  loadingMore.value = true
-  
-  try {
+const fetchProducts = (append = false) => load(filters.value, append);
+const loadMore = () => fetchProducts(true);
 
-    // 建立基礎的分頁參數
-    const queryParams = {
-      page: currentPage.value,
-      limit: pageSize.value
-    }
-
-    // 只有當篩選條件有值時才加入 Query Params，防止 422 錯誤
-    if (filters.value.category) queryParams.category = filters.value.category
-    if (filters.value.roast_level) queryParams.roast_level = filters.value.roast_level
-    if (filters.value.country) queryParams.country = filters.value.country
-
-    const res = await api.get("/products", {params: queryParams})
-
-    // 依照你後端的回傳結構 { items: [], total: x }
-    const newItems = res.data.items || []
-    totalProducts.value = res.data.total || 0
-
-    if (isLoadMore) {
-      products.value.push(...newItems)
-    } else {
-      products.value = newItems
-    }
-
-    // 判斷是否還有下一頁
-    hasMore.value = products.value.length < totalProducts.value
-  } catch (error) {
-  } finally {
-    loadingMore.value = false
-  }
-}
-
-// 載入更多函式
-const loadMore = () => {
-  currentPage.value += 1
-  fetchProducts(true)
-}
-
-// 監聽篩選，變動時重置
 watch(filters, () => {
-  currentPage.value = 1
   fetchProducts(false)
 }, { deep: true })
 
@@ -117,6 +71,7 @@ onMounted(() => {
   fetchCurrentUser()
   fetchProducts() 
 })
+onBeforeUnmount(dispose);
 </script>
 
 <template>
@@ -178,6 +133,8 @@ onMounted(() => {
       </aside>
 
       <div class="products-container">
+        <p v-if="catalogError" role="alert">{{ catalogError }}</p>
+        <button v-if="catalogError" @click="fetchProducts()">重新載入</button>
         <div v-if="products.length > 0" class="product-grid">
           <div class="product-card" v-for="item in products" :key="item.product_id">
             <div class="image-box" @click="goDetail(item.product_id)" style="cursor: pointer;">

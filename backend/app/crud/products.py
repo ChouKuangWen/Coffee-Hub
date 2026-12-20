@@ -2,6 +2,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import desc, func
+from sqlalchemy.orm import lazyload
 from app.models.products import Products, ProductCategory
 from app.schemas.products import ProductCreate, ProductUpdate
 from app.core.sanitizer import sanitize_user_input
@@ -25,7 +26,7 @@ async def get_all_products(
     - 賣家後台：傳入 owner_id 並設定 is_active=None
     """
 
-    query = select(Products) # 建立基礎查詢
+    query = select(Products).options(lazyload(Products.owner))
     
     # 1. 狀態篩選 (若傳入 None 則代表不篩選狀態，通常用於賣家後台)
     if is_active is not None:
@@ -50,9 +51,9 @@ async def get_all_products(
     
     # 4. 排序邏輯 (依銷量或建立時間)
     if sort_by_sales:
-        query = query.order_by(desc(Products.sales_count))
+        query = query.order_by(desc(Products.sales_count), desc(Products.product_id))
     else:
-        query = query.order_by(desc(Products.created_at))
+        query = query.order_by(desc(Products.created_at), desc(Products.product_id))
 
     # 5. 執行分頁切割
     query = query.offset(skip).limit(limit)
@@ -63,7 +64,7 @@ async def get_all_products(
 
 # 取得單一商品
 async def get_product(db: AsyncSession, product_id: int):
-    result = await db.execute(select(Products).where(Products.product_id == product_id))
+    result = await db.execute(select(Products).options(lazyload(Products.owner)).where(Products.product_id == product_id))
     return result.scalars().first()
 
 # 新增商品

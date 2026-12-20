@@ -8,6 +8,13 @@ services:
       - "3000:80" 
     depends_on:
       - backend
+    volumes:
+      - type: bind
+        source: ${IMAGE_HOST_ROOT:?Set an absolute dedicated image directory}
+        target: /data/product-images
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - member-net
 
@@ -22,10 +29,17 @@ services:
       - .env                  # 從 .env 讀取環境變數
     volumes:
       - ./backend:/app  # 讓程式碼變動能即時反應（開發常用）
-      - ./gcp-key.json:/app/gcp-key.json  # 將根目錄的金鑰掛到容器內
+      - type: bind
+        source: ${IMAGE_HOST_ROOT:?Set an absolute dedicated image directory}
+        target: /data/product-images
+        bind:
+          create_host_path: false
     environment:
-      # 在這裡強制指定 Google SDK 要去哪裡找金鑰
-      - GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-key.json
+      IMAGE_STORAGE_ENABLED: "true"
+      IMAGE_STORAGE_BACKEND: ${IMAGE_STORAGE_BACKEND:-local}
+      IMAGE_STORAGE_SCOPE: ${IMAGE_STORAGE_SCOPE:?Set a unique stable identifier for this image directory}
+      IMAGE_ROOT: /data/product-images
+      IMAGE_DELETE_ENABLED: "false"
     depends_on:
       - mysql
     networks:
