@@ -46,10 +46,13 @@ def account_lifecycle_request(request):
 # 已整合的認證與會員查詢 API 使用安全錯誤格式，其餘保留既有契約。
 @app.exception_handler(StarletteHTTPException)
 async def auth_http_error(request, exc):
+    product_request = request.url.path == '/products' or request.url.path.startswith('/products/')
+    image_request = request.url.path.startswith('/upload/')
+    cart_request = request.url.path == '/cart' or request.url.path.startswith('/cart/')
     member_read = member_read_request(request)
     profile_update = profile_update_request(request)
     account_lifecycle = account_lifecycle_request(request)
-    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle:
+    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle and not product_request and not image_request and not cart_request:
         return await http_exception_handler(request, exc)
     login_entry = request.url.path in ("/auth/login", "/auth/admin/login")
     code = {
@@ -62,6 +65,24 @@ async def auth_http_error(request, exc):
         422: "INVALID_INPUT",
         503: "AUDIT_UNAVAILABLE",
     }.get(exc.status_code)
+    if product_request:
+        code = {401: 'AUTH_INVALID', 403: 'ROLE_FORBIDDEN', 404: 'RESOURCE_NOT_FOUND',
+                422: 'INVALID_INPUT', 503: 'AUDIT_UNAVAILABLE'}.get(exc.status_code)
+        if exc.status_code == 403 and exc.detail == '目前身分不能修改這些商品欄位':
+            code = 'PRODUCT_FIELD_FORBIDDEN'
+        if exc.status_code == 409 and '圖片' in str(exc.detail):
+            code = 'IMAGE_REFERENCE_INVALID'
+    if image_request:
+        code = {401: 'AUTH_INVALID', 403: 'ROLE_FORBIDDEN', 404: 'RESOURCE_NOT_FOUND',
+                409: 'IMAGE_REFERENCE_INVALID', 413: 'IMAGE_TOO_LARGE', 415: 'IMAGE_FORMAT_INVALID',
+                422: 'INVALID_INPUT', 503: 'STORAGE_UNAVAILABLE'}.get(exc.status_code)
+        if exc.status_code == 403 and exc.detail == '實際圖片刪除預設關閉':
+            code = 'CLEANUP_NOT_ENABLED'
+    if cart_request:
+        code = {401: 'AUTH_INVALID', 403: 'ROLE_FORBIDDEN', 404: 'RESOURCE_NOT_FOUND',
+                409: 'INSUFFICIENT_STOCK', 422: 'INVALID_INPUT', 503: 'SERVICE_UNAVAILABLE'}.get(exc.status_code)
+        if exc.status_code == 403 and exc.detail == '不得加入或更新本人商品':
+            code = 'SELF_PURCHASE_FORBIDDEN'
     if code is None:
         return await http_exception_handler(request, exc)
     return JSONResponse(status_code=exc.status_code, content={
@@ -78,7 +99,10 @@ async def safe_validation_error(request, exc):
         for error in exc.errors()
     ]}
     if (request.url.path.startswith("/auth/") or member_read_request(request)
-            or profile_update_request(request) or account_lifecycle_request(request)):
+            or profile_update_request(request) or account_lifecycle_request(request)
+            or request.url.path == '/products' or request.url.path.startswith('/products/')
+            or request.url.path.startswith('/upload/')
+            or request.url.path == '/cart' or request.url.path.startswith('/cart/')):
         forbidden = profile_update_request(request) and any(error['type'] == 'extra_forbidden' for error in exc.errors())
         content.update(code="FIELD_FORBIDDEN" if forbidden else "INVALID_INPUT",
                        request_id=getattr(request.state, "request_id", None))

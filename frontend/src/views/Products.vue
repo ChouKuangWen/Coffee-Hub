@@ -1,13 +1,15 @@
 <script setup>
-import { ref, onMounted, computed, watch } from "vue";
-import { useRouter } from "vue-router";
+import { ref, onMounted, onBeforeUnmount, computed, watch } from "vue";
 import api from "@/api";
+import { useAuthStore } from '@/stores/auth';
+import { useProductManagement } from '@/composables/useProductManagement';
+import { uploadProductImages } from '@/composables/uploadProductImages';
+const auth = useAuthStore();
+let imageEditorVersion = 0;
+const { products, total, page, limit, loading, busy, error, message,
+  loadPage: fetchProducts, save, deactivate, dispose } = useProductManagement(api, auth);
 
 // --- 狀態管理 ---
-const page = ref(1);
-const total = ref(0);
-const products = ref([]); // 儲存所有商品列表 (ProductRead)
-const loading = ref(true); // 頁面整體載入狀態
 const searchKeyword = ref(""); // 搜尋關鍵字
 const isUploadingMain = ref(false); // 主圖上傳狀態
 const isUploadingSub = ref(false);
@@ -16,6 +18,7 @@ const isUploadingSub = ref(false);
 const isModalOpen = ref(false);
 const isEditMode = ref(false); // 判斷 Modal 是新增(false)還是編輯(true)
 const currentProductId = ref(null); // 當前編輯的商品 ID
+const originalProduct = ref(null);
 
 
 // 定義選項 (與後端 Enum 和 咖啡專業欄位對應)
@@ -53,94 +56,46 @@ const initialForm = {
 const productForm = ref({ ...initialForm });
 
 // 當前使用者資訊 (來自 /auth/me)
-const currentUserId = ref(null);
-const currentUserRole = ref(null);
+const currentUserId = computed(() => auth.user?.user_id);
+const currentUserRole = computed(() => auth.user?.role_id);
 
-const router = useRouter();
 
 
 // --- API 呼叫 ---
 
-// 1. 取得當前使用者資訊 (判斷權限)
-const fetchCurrentUser = async () => {
-  try {
-    const res = await api.get("/auth/me");
-    currentUserId.value = res.data.user_id;
-    currentUserRole.value = res.data.role_id;
-  } catch (err) {
-    // 如果未登入或 token 無效，跳轉到登入頁，因為管理頁需要權限
-    router.push("/login");
-  } finally {
-    loading.value = false;
-  }
-};
-
-// 2. 讀取商品列表
-const fetchProducts = async () => {
-  try {
-    // 假設 /products 會回傳所有商品列表
-    const res = await api.get("/products/dashboard", { params: { page: page.value, limit: 20 } });
-    products.value = res.data.items || [];
-    total.value = res.data.total;
-  } catch (err) {
-    alert("無法取得商品資料：" + (err.response?.data?.detail || err.message));
-  }
-};
-
-// 圖片上傳通用邏輯
-const uploadImage = async (file) => {
-  if (!currentProductId.value) {
-    alert('請先儲存建立商品，再上傳圖片。');
-    return null;
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    alert("檔案不能超過 5MB");
-    return null;
-  }
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("product_id", currentProductId.value);
-  try {
-    const res = await api.post("/upload/", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
-    return res.data.image_url;
-  } catch (err) {
-    const detail = err.response?.data?.detail;
-    alert(typeof detail === 'string' ? detail : '圖片上傳失敗，原圖片保持不變。');
-    return null;
-  }
-};
-
-const handleMainImageUpload = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  isUploadingMain.value = true;
-  const url = await uploadImage(file);
-  if (url) productForm.value.main_image = url;
-  isUploadingMain.value = false;
-  e.target.value = "";
-};
-const handleSubImageUpload = async (e) => {
-  const files = Array.from(e.target.files);
-  if (productForm.value.sub_images.length + files.length > 3) {
-    alert("副圖最多 3 張");
+// 沿用既有圖片上傳；回應前重驗目前畫面身分與商品。
+const uploadImages = async (event, main) => {
+  const files = Array.from(event.target.files || []);
+  if (!files.length || !currentProductId.value || busy.value || isUploadingMain.value || isUploadingSub.value) return;
+  const version = imageEditorVersion;
+  const owner = `${auth.user?.user_id}:${auth.user?.role_id}`;
+  const target = currentProductId.value;
+  const current = () => version === imageEditorVersion && target === currentProductId.value
+    && owner === `${auth.user?.user_id}:${auth.user?.role_id}`;
+  if (!main && productForm.value.sub_images.length + files.length > 3) {
+    alert('副圖最多 3 張');
+    event.target.value = '';
     return;
   }
-  isUploadingSub.value = true;
-  const pending = [];
+  const uploading = main ? isUploadingMain : isUploadingSub;
+  uploading.value = true;
   try {
-    for (const file of files) {
-      const url = await uploadImage(file);
-      if (!url) return;
-      pending.push(url);
+    const urls = await uploadProductImages(api, main ? files.slice(0, 1) : files, target, current);
+    if (!current() || !urls) return;
+    if (main) productForm.value.main_image = urls[0];
+    else productForm.value.sub_images.push(...urls);
+  } catch (err) {
+    if (current()) {
+      const detail = err.response?.data?.detail;
+      alert(typeof detail === 'string' ? detail : (err.message || '圖片上傳失敗，原圖片保持不變。'));
     }
-    productForm.value.sub_images.push(...pending);
   } finally {
-    isUploadingSub.value = false;
-    e.target.value = "";
+    if (current()) uploading.value = false;
+    event.target.value = '';
   }
 };
+const handleMainImageUpload = event => uploadImages(event, true);
+const handleSubImageUpload = event => uploadImages(event, false);
 
 // --- 核心邏輯 ---
 
@@ -170,12 +125,14 @@ const canManageProduct = (productOwnerId) => {
 
 // 開啟新增 Modal
 const openCreateModal = () => {
-  if (currentUserRole.value !== 1 && currentUserRole.value !== 2) {
+  if (busy.value || isUploadingMain.value || isUploadingSub.value) return;
+  if (currentUserRole.value !== 2) {
     alert("您無權新增商品。");
     return;
   }
   isEditMode.value = false;
   currentProductId.value = null;
+  originalProduct.value = null;
   // 重置表單
   productForm.value = { 
     ...initialForm, 
@@ -186,6 +143,7 @@ const openCreateModal = () => {
 
 // 開啟編輯 Modal
 const openEditModal = (product) => {
+  if (busy.value || isUploadingMain.value || isUploadingSub.value) return;
   if (!canManageProduct(product.owner_id)) {
     alert("您無權編輯此商品。");
     return;
@@ -193,14 +151,15 @@ const openEditModal = (product) => {
   
   isEditMode.value = true;
   currentProductId.value = product.product_id;
+  originalProduct.value = JSON.parse(JSON.stringify(product));
   
-  // 填充表單 (使用 parseFloat 和 parseInt 處理數據類型)
+  // 價格保留字串，避免編輯過程轉成浮點數。
   productForm.value = {
     ...product,
-    price: parseFloat(product.price),
+    price: String(product.price),
     stock: parseInt(product.stock),
-    moisture_content: product.moisture_content ? parseFloat(product.moisture_content) : null,
-    density: product.density ? parseInt(product.density) : null,
+    moisture_content: product.moisture_content == null ? null : String(product.moisture_content),
+    density: product.density ?? null,
     sub_images: Array.isArray(product.sub_images) ? [...product.sub_images] : []
   };
   isModalOpen.value = true;
@@ -208,8 +167,11 @@ const openEditModal = (product) => {
 
 // 關閉 Modal
 const closeModal = () => {
-  if (isUploadingMain.value || isUploadingSub.value) return;
+  if (busy.value || isUploadingMain.value || isUploadingSub.value) return;
   isModalOpen.value = false;
+  currentProductId.value = null;
+  originalProduct.value = null;
+  productForm.value = { ...initialForm, sub_images: [] };
 };
 
 // 提交表單 (新增或編輯)
@@ -221,37 +183,10 @@ const submitForm = async () => {
   }
   
   try {
-    // 1. 處理空值轉換與類型校正
-    const dataToSend = {};
-    Object.keys(productForm.value).forEach(key => {
-      const value = productForm.value[key];
-      // 如果是空字串，轉成 null
-      if (typeof value === "string" && value.trim() === "") {
-        dataToSend[key] = null;
-      } else {
-        dataToSend[key] = value;
-      }
-    });
-
-    // 2. 處理 Decimal 類型轉換 (轉為字串送給 Pydantic)
-    dataToSend.price = dataToSend.price.toString();
-    if (dataToSend.moisture_content !== null) {
-      dataToSend.moisture_content = dataToSend.moisture_content.toString();
-    }
-    
-    // 3. 執行 API 請求
-    if (isEditMode.value) {
-      await api.patch(`/products/${currentProductId.value}`, dataToSend);
-      alert(`商品 #${currentProductId.value} 編輯成功！`);
-    } else {
-      const created = await api.post("/products/", dataToSend);
-      await fetchProducts();
-      openEditModal(created.data);
-      alert('商品已建立；可繼續上傳圖片，按儲存後完成圖片關聯。');
-      return;
-    }
-
-    await fetchProducts();
+    if (busy.value || isUploadingMain.value || isUploadingSub.value) return;
+    const result = await save(productForm.value, isEditMode.value ? currentProductId.value : null, originalProduct.value);
+    if (!result) return;
+    if (!isEditMode.value) { openEditModal(result.data); return; }
     closeModal();
   } catch (err) {
     alert("操作失敗：" + (err.response?.data?.detail || err.message));
@@ -268,7 +203,7 @@ const deleteProduct = async (product) => {
   if (!confirm(`確定要下架商品 ID #${product.product_id}: ${product.name} 嗎？`)) return;
 
   try {
-    await api.delete(`/products/${product.product_id}`);
+    if (!await deactivate(product.product_id)) return;
     alert("商品已下架！");
     await fetchProducts(); // 刷新列表
   } catch (err) {
@@ -278,12 +213,18 @@ const deleteProduct = async (product) => {
 
 
 // --- 初始化 ---
-onMounted(async () => {
-  await fetchCurrentUser();
-  if (currentUserId.value) {
-    await fetchProducts();
-  }
-});
+onMounted(() => fetchProducts());
+const clearForm = () => {
+  imageEditorVersion += 1;
+  isUploadingMain.value = false;
+  isUploadingSub.value = false;
+  isModalOpen.value = false;
+  currentProductId.value = null;
+  originalProduct.value = null;
+  productForm.value = { ...initialForm, sub_images: [] };
+};
+const stopIdentity = watch(() => `${auth.user?.user_id}:${auth.user?.role_id}`, clearForm, { flush: 'sync' });
+onBeforeUnmount(() => { stopIdentity(); dispose(); clearForm(); });
 
 </script>
 
@@ -291,9 +232,11 @@ onMounted(async () => {
   <div class="product-page member-page">
     <h2 class="title">商品管理</h2>
 
+    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="message" role="status">{{ message }}</p>
     <div class="controls">
       <input v-model="searchKeyword" class="search-input" placeholder="🔍 搜尋商品名稱、ID 或國家" />
-      <button v-if="currentUserRole === 1 || currentUserRole === 2" class="add-btn" @click="openCreateModal">+ 新增商品</button>
+      <button v-if="currentUserRole === 2" class="add-btn" @click="openCreateModal">+ 新增商品</button>
     </div>
 
     <div class="table-card" v-if="!loading">
@@ -327,9 +270,9 @@ onMounted(async () => {
           </tr>
         </tbody>
       </table>
-      <button :disabled="page <= 1" @click="page--; fetchProducts()">上一頁</button>
+      <button :disabled="page <= 1 || loading || busy" @click="fetchProducts(page - 1)">上一頁</button>
       <span>第 {{ page }} 頁，共 {{ total }} 筆</span>
-      <button :disabled="page * 20 >= total" @click="page++; fetchProducts()">下一頁</button>
+      <button :disabled="page * limit >= total || loading || busy" @click="fetchProducts(page + 1)">下一頁</button>
     </div>
 
     <div v-if="isModalOpen" class="modal-overlay" @click.self="closeModal">
@@ -340,21 +283,21 @@ onMounted(async () => {
           <div class="form-section">
             <h4>基本資訊</h4>
             <label>商品名稱 *</label>
-            <input type="text" v-model="productForm.name" required />
+            <input type="text" v-model="productForm.name" :disabled="currentUserRole === 1 || busy" required />
             <div class="row">
               <div class="col">
                 <label>類別</label>
-                <select v-model="productForm.product_category">
+                <select v-model="productForm.product_category" :disabled="currentUserRole === 1 || busy">
                   <option v-for="opt in categories" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
                 </select>
               </div>
               <div class="col">
                 <label>價格 *</label>
-                <input type="number" step="0.01" min="0.01" max="99999999.99" v-model="productForm.price" required />
+                <input type="number" step="0.01" min="0.01" max="99999999.99" v-model="productForm.price" :disabled="currentUserRole === 1 || busy" required />
               </div>
               <div class="col">
                 <label>庫存 *</label>
-                <input type="number" min="0" max="2147483647" step="1" v-model.number="productForm.stock" required />
+                <input type="number" min="0" max="2147483647" step="1" v-model.number="productForm.stock" :disabled="currentUserRole === 1 || busy" required />
               </div>
             </div>
           </div>
@@ -366,19 +309,19 @@ onMounted(async () => {
             <div class="image-upload-box">
               <div v-if="productForm.main_image" class="image-preview">
                 <img :src="productForm.main_image" alt="主圖預覽" />
-                <button type="button" @click="productForm.main_image = null" :disabled="isUploadingMain" class="remove-img">移除主圖（儲存後生效）</button>
+                <button type="button" @click="productForm.main_image = null" :disabled="busy || isUploadingMain || isUploadingSub" class="remove-img">移除主圖（儲存後生效）</button>
               </div>
               <label>上傳／替換主圖
-                <input type="file" @change="handleMainImageUpload" accept="image/jpeg,image/png,image/webp" :disabled="!isEditMode || isUploadingMain || isUploadingSub" />
+                <input type="file" @change="handleMainImageUpload" accept="image/jpeg,image/png,image/webp" :disabled="!isEditMode || busy || isUploadingMain || isUploadingSub" />
               </label>
               <p v-if="isUploadingMain">主圖上傳中，請稍候。</p>
             </div>
             <h4>副圖（最多 3 張）</h4>
             <div v-for="(url, index) in productForm.sub_images" :key="url" class="image-preview">
               <img :src="url" :alt="`副圖 ${index + 1}`" />
-              <button type="button" @click="productForm.sub_images.splice(index, 1)" :disabled="isUploadingSub">移除副圖（儲存後生效）</button>
+              <button type="button" @click="productForm.sub_images.splice(index, 1)" :disabled="busy || isUploadingMain || isUploadingSub">移除副圖（儲存後生效）</button>
             </div>
-            <input type="file" multiple @change="handleSubImageUpload" accept="image/jpeg,image/png,image/webp" :disabled="!isEditMode || isUploadingMain || isUploadingSub || productForm.sub_images.length >= 3" />
+            <input type="file" multiple @change="handleSubImageUpload" accept="image/jpeg,image/png,image/webp" :disabled="!isEditMode || busy || isUploadingMain || isUploadingSub || productForm.sub_images.length >= 3" />
             <p v-if="isUploadingSub">副圖上傳中，請稍候。</p>
           </div>
 
@@ -387,24 +330,24 @@ onMounted(async () => {
             <div class="row">
               <div class="col">
                 <label>洲別</label>
-                <select v-model="productForm.continent">
+                <select v-model="productForm.continent" :disabled="currentUserRole === 1 || busy">
                   <option :value="null">請選擇</option>
                   <option v-for="c in continents" :key="c" :value="c">{{ c }}</option>
                 </select>
               </div>
               <div class="col">
                 <label>國家</label>
-                <input type="text" v-model="productForm.country" />
+                <input type="text" v-model="productForm.country" :disabled="currentUserRole === 1 || busy" />
               </div>
             </div>
             <div class="row">
               <div class="col">
                 <label>處理法</label>
-                <input type="text" v-model="productForm.process_method" />
+                <input type="text" v-model="productForm.process_method" :disabled="currentUserRole === 1 || busy" />
               </div>
               <div class="col">
                 <label>烘焙度</label>
-                <select v-model="productForm.roast_level">
+                <select v-model="productForm.roast_level" :disabled="currentUserRole === 1 || busy">
                   <option v-for="r in roastLevels" :key="r" :value="r">{{ r }}</option>
                 </select>
               </div>
@@ -416,23 +359,23 @@ onMounted(async () => {
             <div class="row">
               <div class="col">
                 <label>含水量 (%)</label>
-                <input type="number" step="0.01" v-model="productForm.moisture_content" />
+                <input type="number" step="0.01" v-model="productForm.moisture_content" :disabled="currentUserRole === 1 || busy" />
               </div>
               <div class="col">
                 <label>密度 (g/l)</label>
-                <input type="number" v-model="productForm.density" />
+                <input type="number" v-model="productForm.density" :disabled="currentUserRole === 1 || busy" />
               </div>
             </div>
             <label>風味標籤</label>
-            <input type="text" v-model="productForm.flavor_tags" placeholder="例如：柑橘, 巧克力" />
+            <input type="text" v-model="productForm.flavor_tags" :disabled="currentUserRole === 1 || busy" placeholder="例如：柑橘, 巧克力" />
             <label>詳細描述</label>
-            <textarea v-model="productForm.description"></textarea>
+            <textarea v-model="productForm.description" :disabled="currentUserRole === 1 || busy"></textarea>
           </div>
 
           <label>上架狀態 <select v-model="productForm.is_active"><option :value="true">上架</option><option :value="false">下架</option></select></label>
           <div class="form-actions">
-            <button type="submit" class="submit-btn" :disabled="isUploadingMain || isUploadingSub">儲存</button>
-            <button type="button" class="cancel-btn" @click="closeModal" :disabled="isUploadingMain || isUploadingSub">取消</button>
+            <button type="submit" class="submit-btn" :disabled="busy || isUploadingMain || isUploadingSub">儲存</button>
+            <button type="button" class="cancel-btn" @click="closeModal" :disabled="busy || isUploadingMain || isUploadingSub">取消</button>
           </div>
         </form>
       </div>

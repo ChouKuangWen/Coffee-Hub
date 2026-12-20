@@ -266,7 +266,9 @@ CREATE TABLE IF NOT EXISTS image_assets (
     product_id INT NOT NULL,
     uploaded_by INT NOT NULL,
     environment VARCHAR(30) NOT NULL,
-    bucket VARCHAR(63) NOT NULL,
+    storage_backend VARCHAR(10) NOT NULL,
+    storage_scope VARCHAR(100) NOT NULL,
+    bucket VARCHAR(63) NULL,
     object_name VARCHAR(255) NOT NULL,
     public_url VARCHAR(512) NOT NULL UNIQUE,
     content_sha256 VARCHAR(64) NOT NULL,
@@ -283,7 +285,7 @@ CREATE TABLE IF NOT EXISTS image_assets (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX ix_image_assets_product_id(product_id),
     INDEX ix_image_assets_cleanup_after(cleanup_after),
-    UNIQUE KEY uq_image_asset_object(bucket,object_name),
+    UNIQUE KEY uq_image_asset_object(storage_backend,environment,storage_scope,object_name),
     FOREIGN KEY(product_id) REFERENCES products(product_id),
     FOREIGN KEY(uploaded_by) REFERENCES users(user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -291,3 +293,4 @@ CREATE TABLE IF NOT EXISTS image_assets (
 INSERT IGNORE INTO schema_migrations(version) VALUES ('004_image_assets');
 
 INSERT IGNORE INTO schema_migrations(version) VALUES ('005_audit_security');
+INSERT IGNORE INTO schema_migrations(version) VALUES ('006_image_storage');

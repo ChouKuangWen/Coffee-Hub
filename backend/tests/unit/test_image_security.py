@@ -104,6 +104,21 @@ def test_exif_orientation_and_adversarial_png_metadata(isolated_app):
                 assert not clean.getexif()
 
 
+def test_parallel_decode_is_bounded_and_failed_decode_releases_capacity(isolated_app):
+    from app.services.image_service import _decode_slot, normalize_image
+    assert _decode_slot.acquire(blocking=False)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            normalize_image(b'not decoded while busy', 'image/png')
+        assert exc.value.status_code == 503
+    finally:
+        _decode_slot.release()
+    for _ in range(2):
+        with pytest.raises(HTTPException) as exc:
+            normalize_image(b'corrupt', 'image/png')
+        assert exc.value.status_code == 415
+
+
 def test_gcs_adapter_is_lazy_and_uses_generation_conditions(monkeypatch):
     spec = importlib.util.spec_from_file_location('image_gcs_adapter_test',
         Path(__file__).parents[2] / 'app/core/gcp_storage.py')

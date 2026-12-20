@@ -1,154 +1,81 @@
 <script setup>
-import { onMounted, ref } from 'vue'; // 引入 ref
+import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { useCartStore } from '@/stores/cart';
-import { useRouter } from 'vue-router';
-import api from '@/api';
+import { useAuthStore } from '@/stores/auth';
 import { productImageSource } from '@/utils/productImage';
-
+import { cartAmount } from '@/utils/cart';
 const cartStore = useCartStore();
-const router = useRouter();
-const checkoutAttempt = ref(null);
-const selectedIds = ref([]);
+const auth = useAuthStore();
 const failedImages = ref(new Set());
 const cartImage = item => item.product?.is_active ? productImageSource(item.product) : '';
-const isProcessing = ref(false); // 新增：全域處理鎖定，防止連點卡頓
-
-onMounted(async () => {
-  // 每次進入重新確認可選品項；建單時後端仍會再次驗證。
-  await cartStore.fetchCart(true);
-  selectedIds.value = cartStore.items.filter(i => i.product?.is_active).map(i => i.cart_item_id);
-});
-
-// 數量增減邏輯 (優化版)
-const updateQty = async (item, change) => {
-  if (isProcessing.value) return; // 如果正在處理中，不允許下次點擊
-  
-  const newQty = item.quantity + change;
-  
-  // 檢查邊界：不可小於 1，不可超過庫存
-  if (newQty >= 1 && newQty <= (item.product?.stock ?? 0)) {
-    isProcessing.value = true;
-    try {
-      // 修正：使用 cart_item_id 而非 id
-      await cartStore.updateQuantity(item.cart_item_id, newQty);
-    } finally {
-      isProcessing.value = false;
-    }
-  }
+const canAdjust = item => item.product?.is_active && item.product.owner_id !== auth.user?.user_id;
+const updateQty = (item, change) => {
+  if (!canAdjust(item)) return;
+  const quantity = change < 0 ? Math.min(item.quantity + change, item.product.stock) : item.quantity + change;
+  if (quantity >= 1 && quantity <= (item.product?.stock ?? 0)) cartStore.updateQuantity(item.cart_item_id, quantity);
 };
-
-const handleRemove = async (cartItemId) => {
-  if (isProcessing.value || !confirm('確定要從購物車移除嗎？')) return;
-  isProcessing.value = true;
-  try {
-    await cartStore.removeItem(cartItemId);
-  } finally {
-    isProcessing.value = false;
-  }
+const handleRemove = id => {
+  if (!cartStore.busy && confirm('確定移除此購物車品項？')) cartStore.removeItem(id);
 };
-
-const proceedToCheckout = async () => {
-  if (isProcessing.value) return;
-  const items = cartStore.items.filter(i => selectedIds.value.includes(i.cart_item_id))
-    .map(i => ({ cart_item_id: i.cart_item_id, quantity: i.quantity }));
-  if (!items.length) return alert('請勾選本次轉單品項');
-  const signature = JSON.stringify(items);
-  if (!checkoutAttempt.value || checkoutAttempt.value.signature !== signature) {
-    checkoutAttempt.value = { signature, payload: { checkout_key: crypto.randomUUID(), items } };
-  }
-  isProcessing.value = true;
-  try {
-    const response = await api.post('/orders/', checkoutAttempt.value.payload);
-    checkoutAttempt.value = null;
-    await cartStore.fetchCart(true);
-    alert(`模擬訂單 #${response.data.order_id} 已建立，商品金額 TWD ${response.data.total}；未付款、未安排物流。`);
-    router.push('/orders');
-  } catch (err) {
-    // 網路／伺服器錯誤保留相同鍵與 payload，安全重試。
-    const status = err.response?.status;
-    if (status && status < 500) {
-      checkoutAttempt.value = null;
-      await cartStore.fetchCart(true);
-    }
-    alert(err.response?.data?.detail || '連線失敗，請以相同品項重試');
-  } finally {
-    isProcessing.value = false;
-  }
-};
+onMounted(() => cartStore.fetchCart(true));
+onBeforeUnmount(() => cartStore.clearSelection());
 </script>
 
 <template>
   <div class="cart-page">
     <header class="cart-header">
-      <h1>您的購物籃</h1>
-      <p v-if="cartStore.totalItems > 0">共 {{ cartStore.totalItems }} 件細心挑選的咖啡商品</p>
+      <h1>您的購物車</h1>
+      <p>{{ cartStore.serverTotal }} 筆品項，共 {{ cartStore.totalItems }} 件商品</p>
     </header>
-
-    <main v-if="cartStore.items.length > 0" class="cart-container" :class="{ 'is-loading': isProcessing }">
+    <p v-if="cartStore.error" role="alert">{{ cartStore.error }}</p>
+    <button :disabled="cartStore.loading || cartStore.busy" @click="cartStore.fetchCart(true)">重新載入</button>
+    <p v-if="cartStore.loading" role="status">購物車載入中…</p>
+    <main v-if="cartStore.items.length" class="cart-container">
       <section class="cart-items">
-        <div v-for="item in cartStore.items" :key="item.cart_item_id" class="cart-item">
-          <input type="checkbox" v-model="selectedIds" :value="item.cart_item_id" :disabled="!item.product?.is_active || isProcessing" aria-label="選取轉單品項">
-          <div class="item-image">
-            <img v-if="cartImage(item) && !failedImages.has(cartImage(item))"
-              :src="cartImage(item)" :alt="item.product?.name" @error="failedImages.add(cartImage(item))">
-            <div v-else class="image-placeholder" role="img" :aria-label="`${item.product?.name || '商品'}：暫無圖片`">暫無圖片</div>
-          </div>
-
-          <div class="item-details">
-            <div class="item-title">
-              <h3>{{ item.product?.name || '讀取中...' }} {{ item.product?.is_active ? '' : '（已下架，請移除）' }}</h3>
-              <p v-if="item.product?.process_method || item.product?.roast_level" class="item-spec">
-                {{ [item.product?.process_method, item.product?.roast_level].filter(Boolean).join(' | ') }}
-              </p>
+        <section v-for="group in cartStore.groups" :key="group.sellerId ?? 'unknown'">
+          <h2>{{ group.sellerId == null ? '無法辨識賣家' : `Seller #${group.sellerId}` }}</h2>
+          <button :disabled="cartStore.busy || !group.items.some(item => cartStore.eligible(item))"
+            @click="cartStore.selectSeller(group.sellerId)">選取此賣家的有效品項</button>
+          <div v-for="item in group.items" :key="item.cart_item_id" class="cart-item">
+            <input type="checkbox" :checked="cartStore.selectedIds.includes(item.cart_item_id)"
+              :disabled="cartStore.busy || !cartStore.eligible(item)" @change="cartStore.toggleItem(item.cart_item_id)"
+              aria-label="選取品項">
+            <div class="item-image">
+              <img v-if="cartImage(item) && !failedImages.has(cartImage(item))" :src="cartImage(item)"
+                :alt="item.product?.name" @error="failedImages.add(cartImage(item))">
+              <div v-else class="image-placeholder">暫無圖片</div>
             </div>
-            <p class="item-price">NT$ {{ item.product?.price }}</p>
-          </div>
-
-          <div class="item-actions">
-            <div class="quantity-controller">
-              <button @click="updateQty(item, -1)" :disabled="!item.product?.is_active || item.quantity <= 1 || isProcessing">-</button>
-              <span class="qty-num">{{ item.quantity }}</span>
-              <button @click="updateQty(item, 1)" :disabled="!item.product?.is_active || item.quantity >= (item.product?.stock || 0) || isProcessing">+</button>
+            <div class="item-details">
+              <h3>{{ item.product?.name }}</h3>
+              <p v-if="!item.product?.is_active">商品已下架，可保留或移除。</p>
+              <p v-else-if="!cartStore.eligible(item)">本人商品、庫存不足或資料失效，目前不可選取。</p>
+              <p>NT$ {{ item.product?.price }}</p>
             </div>
-            <button @click="handleRemove(item.cart_item_id)" class="remove-btn" :disabled="isProcessing">移除</button>
+            <div class="item-actions">
+              <div class="quantity-controller">
+                <button :disabled="cartStore.busy || !canAdjust(item) || item.quantity <= 1 || item.product.stock < 1" @click="updateQty(item,-1)">-</button>
+                <span class="qty-num">{{ item.quantity }}</span>
+                <button :disabled="cartStore.busy || !canAdjust(item) || item.quantity >= item.product.stock" @click="updateQty(item,1)">+</button>
+              </div>
+              <button class="remove-btn" :disabled="cartStore.busy" @click="handleRemove(item.cart_item_id)">移除</button>
+            </div>
+            <div class="item-subtotal">NT$ {{ cartAmount([item]) }}</div>
           </div>
-
-          <div class="item-subtotal">
-            NT$ {{ (item.product?.price || 0) * item.quantity }}
-          </div>
-        </div>
+        </section>
       </section>
-
-      <aside class="cart-summary">
-        <div class="summary-card">
-          <h2>訂單摘要</h2>
-          <div class="summary-line">
-            <span>商品總計</span>
-            <span>NT$ {{ cartStore.totalAmount }}</span>
-          </div>
-          <p>僅隔離測試環境可建立模擬訂單，不含付款、運費、折扣、稅額或物流。</p>
-          <hr>
-          <div class="summary-total">
-            <span>購物車商品參考金額</span>
-            <span class="total-amount">NT$ {{ cartStore.totalAmount }}</span>
-          </div>
-          <button class="checkout-btn" @click="proceedToCheckout" :disabled="isProcessing">
-            {{ isProcessing ? '處理中...' : '選取品項建立模擬訂單' }}
-          </button>
-          <router-link to="/products" class="continue-shopping">繼續選購咖啡</router-link>
-        </div>
+      <aside class="cart-summary summary-card">
+        <h2>商品金額預覽</h2>
+        <p>全部品項：NT$ {{ cartStore.totalAmount }}</p>
+        <p>已選品項：NT$ {{ cartStore.selectedAmount }}</p>
+        <p>每次只能選取同一位 Seller 的商品；切換賣家會清除原選取，不會移除商品。</p>
+        <p>此處金額僅供預覽，成交價格由後端在建單時確認。</p>
+        <button class="checkout-btn" disabled>結帳尚未開放</button>
+        <router-link to="/home">繼續選購</router-link>
       </aside>
     </main>
-
-    <div v-else class="empty-cart">
-      <div class="empty-icon">☕</div>
-      <h2>您的購物車目前是空的</h2>
-      <p>去選購一些新鮮烘焙的咖啡豆吧！</p>
-      <router-link to="/products" class="go-shop-btn">瀏覽商品</router-link>
-    </div>
+    <p v-else-if="!cartStore.loading">目前沒有購物車品項。</p>
   </div>
 </template>
-
 
 <style scoped>
 .cart-page {
