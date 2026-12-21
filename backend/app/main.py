@@ -49,10 +49,11 @@ async def auth_http_error(request, exc):
     product_request = request.url.path == '/products' or request.url.path.startswith('/products/')
     image_request = request.url.path.startswith('/upload/')
     cart_request = request.url.path == '/cart' or request.url.path.startswith('/cart/')
+    checkout_request = (request.method == 'POST' and request.url.path == '/orders/') or request.url.path.startswith('/orders/checkout-result/')
     member_read = member_read_request(request)
     profile_update = profile_update_request(request)
     account_lifecycle = account_lifecycle_request(request)
-    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle and not product_request and not image_request and not cart_request:
+    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle and not product_request and not image_request and not cart_request and not checkout_request:
         return await http_exception_handler(request, exc)
     login_entry = request.url.path in ("/auth/login", "/auth/admin/login")
     code = {
@@ -83,6 +84,10 @@ async def auth_http_error(request, exc):
                 409: 'INSUFFICIENT_STOCK', 422: 'INVALID_INPUT', 503: 'SERVICE_UNAVAILABLE'}.get(exc.status_code)
         if exc.status_code == 403 and exc.detail == '不得加入或更新本人商品':
             code = 'SELF_PURCHASE_FORBIDDEN'
+    if checkout_request:
+        code = getattr(exc, 'checkout_code', None) or {
+            401:'AUTH_INVALID', 403:'ROLE_FORBIDDEN', 422:'INVALID_INPUT',
+            503:'CHECKOUT_RESULT_UNKNOWN', 500:'CHECKOUT_FAILED'}.get(exc.status_code)
     if code is None:
         return await http_exception_handler(request, exc)
     return JSONResponse(status_code=exc.status_code, content={
@@ -102,7 +107,8 @@ async def safe_validation_error(request, exc):
             or profile_update_request(request) or account_lifecycle_request(request)
             or request.url.path == '/products' or request.url.path.startswith('/products/')
             or request.url.path.startswith('/upload/')
-            or request.url.path == '/cart' or request.url.path.startswith('/cart/')):
+            or request.url.path == '/cart' or request.url.path.startswith('/cart/')
+            or request.url.path == '/orders/' or request.url.path.startswith('/orders/checkout-result/')):
         forbidden = profile_update_request(request) and any(error['type'] == 'extra_forbidden' for error in exc.errors())
         content.update(code="FIELD_FORBIDDEN" if forbidden else "INVALID_INPUT",
                        request_id=getattr(request.state, "request_id", None))

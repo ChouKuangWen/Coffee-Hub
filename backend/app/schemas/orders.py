@@ -1,4 +1,5 @@
-from pydantic import BaseModel, ConfigDict, computed_field, Field, field_validator
+from pydantic import BaseModel, ConfigDict, computed_field, Field, field_validator, PlainSerializer
+from typing import Annotated
 from uuid import UUID
 from typing import Literal
 from typing import Optional, List
@@ -28,9 +29,17 @@ class CheckoutItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class RecipientInput(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+    phone: str = Field(min_length=1, max_length=20)
+    address: str = Field(min_length=1, max_length=255)
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+
 class OrderCreate(BaseModel):
     checkout_key: UUID
     items: List[CheckoutItem] = Field(min_length=1, max_length=100)
+    recipient: RecipientInput
     model_config = ConfigDict(extra="forbid")
 
     @field_validator('items')
@@ -106,3 +115,49 @@ class CancellationRead(BaseModel):
     reviewed_at: Optional[datetime] = None
     review_note: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+Money = Annotated[Decimal, PlainSerializer(lambda value: format(value, '.2f'), return_type=str, when_used='json')]
+
+
+class CheckoutSummary(BaseModel):
+    order_id: int
+    status: OrderStatus
+    created_at: Optional[datetime]
+    buyer_username: Optional[str]
+    total: Optional[Money]
+    currency: Literal['TWD'] = 'TWD'
+    legacy: bool
+    allowed_actions: List[str]
+
+
+class CheckoutLine(BaseModel):
+    order_item_id: int
+    product_id: Optional[int]
+    product_name: Optional[str]
+    seller_id: Optional[int]
+    price: Money
+    quantity: int
+    subtotal: Money
+    shipped_at: Optional[datetime]
+
+
+class RecipientView(BaseModel):
+    name: Optional[str]
+    phone: Optional[str]
+    address: Optional[str]
+
+
+class CheckoutDetail(CheckoutSummary):
+    seller_id: Optional[int]
+    items: List[CheckoutLine]
+    recipient_state: Literal['provided', 'missing', 'cleared', 'expired']
+    recipient_masked: bool = False
+    recipient: Optional[RecipientView]
+    pending_cancellation: Optional[CancellationRead]
+    replayed: bool
+
+
+class CheckoutResult(BaseModel):
+    checkout_key: UUID
+    order: CheckoutSummary

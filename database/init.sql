@@ -101,15 +101,30 @@ CREATE TABLE orders (
     total DECIMAL(10,2) NOT NULL COMMENT '總金額',
     checkout_key VARCHAR(36) NULL,
     checkout_fingerprint VARCHAR(64) NULL,
+    seller_id INT NULL,
+    buyer_username VARCHAR(50) NULL,
+    recipient_name VARCHAR(50) NULL,
+    recipient_phone VARCHAR(20) NULL,
+    recipient_address VARCHAR(255) NULL,
+    checkout_fingerprint_version VARCHAR(40) NULL,
+    terminal_at DATETIME(6) NULL,
+    recipient_cleared_at DATETIME(6) NULL,
+    recipient_hold BOOLEAN NOT NULL DEFAULT 0,
+    recipient_hold_ref VARCHAR(100) NULL,
     stock_deducted BOOLEAN NOT NULL DEFAULT FALSE,
     stock_returned_at DATETIME NULL,
     UNIQUE KEY uq_orders_checkout(user_id,checkout_key),
+    INDEX ix_orders_seller_created (seller_id,created_at,order_id),
+    INDEX ix_orders_buyer_created (user_id,created_at,order_id),
+    INDEX ix_orders_recipient_terminal (status,terminal_at,recipient_cleared_at),
+
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '建立時間',
     status_updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '狀態變動時間',
     -- 索引優化清單
     INDEX idx_order_user_id (user_id),          -- 查詢用戶訂單
     INDEX idx_order_status (status),            -- 狀態篩選 (待付款/已出貨)
     INDEX idx_order_created_at (created_at),    -- 日期排序
+    CONSTRAINT fk_orders_seller FOREIGN KEY(seller_id) REFERENCES users(user_id) ON DELETE RESTRICT,
     CONSTRAINT fk_orders_user_id FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='訂單資料表';
 
@@ -294,3 +309,20 @@ INSERT IGNORE INTO schema_migrations(version) VALUES ('004_image_assets');
 
 INSERT IGNORE INTO schema_migrations(version) VALUES ('005_audit_security');
 INSERT IGNORE INTO schema_migrations(version) VALUES ('006_image_storage');
+
+CREATE TABLE stock_movements (
+ movement_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ order_id INT NOT NULL, order_item_id INT NOT NULL, product_id INT NOT NULL,
+ kind VARCHAR(10) NOT NULL, quantity INT NOT NULL, actor_id INT NOT NULL,
+ evidence_ref VARCHAR(100) NULL, created_at DATETIME(6) NOT NULL,
+ CONSTRAINT uq_stock_item_kind UNIQUE(order_item_id,kind),
+ INDEX ix_stock_order_movement(order_id,movement_id),
+ CONSTRAINT ck_stock_kind CHECK(kind IN ('DEDUCT','RETURN')),
+ CONSTRAINT ck_stock_quantity CHECK(quantity>0),
+ FOREIGN KEY(order_id) REFERENCES orders(order_id) ON DELETE RESTRICT,
+ FOREIGN KEY(order_item_id) REFERENCES order_items(order_item_id) ON DELETE RESTRICT,
+ FOREIGN KEY(product_id) REFERENCES products(product_id) ON DELETE RESTRICT,
+ FOREIGN KEY(actor_id) REFERENCES users(user_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations(version) VALUES ('007_checkout_core');

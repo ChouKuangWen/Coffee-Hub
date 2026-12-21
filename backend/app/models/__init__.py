@@ -12,3 +12,4 @@ from .refresh_token import RefreshToken
 from .seller_application import SellerApplication
 from .order_cancellation import OrderCancellation
 from .image_asset import ImageAsset
+from .stock_movement import StockMovement

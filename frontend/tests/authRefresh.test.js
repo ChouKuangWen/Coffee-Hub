@@ -99,3 +99,12 @@ for (const succeeds of [true, false]) {
     assert.equal(attempts, 1);
   });
 }
+
+test('refresh callback receives the actual failure instead of treating every outage as expired credentials', async () => {
+  const api = axios.create({ adapter: async config => unauthorized(config) });
+  const failure = new AxiosError('Temporary outage', 'ERR_BAD_RESPONSE', undefined, undefined, { status: 503 });
+  let received;
+  installAuthRefresh(api, async () => { throw failure; }, error => { received = error; });
+  await assert.rejects(api.get('/auth/me'));
+  assert.equal(received, failure);
+});

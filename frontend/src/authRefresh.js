@@ -12,7 +12,7 @@ export function installAuthRefresh(api, refresh, onExpired, getEpoch = () => 0) 
     if (error.response?.status !== 401 || !config || excluded.has(path)) throw error;
     if (config._authEpoch !== getEpoch()) throw error;
     if (config._retry) {
-      await onExpired();
+      await onExpired(error);
       throw error;
     }
     config._retry = true;
@@ -20,7 +20,7 @@ export function installAuthRefresh(api, refresh, onExpired, getEpoch = () => 0) 
       const epoch = config._authEpoch;
       const work = { epoch };
       work.promise = Promise.resolve().then(refresh).catch(async failure => {
-        if (epoch === getEpoch()) await onExpired();
+        if (epoch === getEpoch()) await onExpired(failure);
         throw failure;
       }).finally(() => { if (pending === work) pending = null; });
       pending = work;

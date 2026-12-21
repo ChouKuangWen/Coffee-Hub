@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 from unittest.mock import AsyncMock
+import importlib.util
 
 import httpx
 import pytest
@@ -54,6 +55,8 @@ async def _scenario(env, monkeypatch):
     env.app.state.limiter.enabled = False
     monkeypatch.setattr(order_service.settings, "APP_ENV", "test", raising=False)
     monkeypatch.setattr(order_service.settings, "ENABLE_SIMULATED_CHECKOUT", True, raising=False)
+    monkeypatch.setattr(order_service.settings, "CHECKOUT_HMAC_KEYS", {"canonical-v1:key-01":"isolated-checkout-test-key-32-bytes-long"}, raising=False)
+    monkeypatch.setattr(order_service.settings, "CHECKOUT_HMAC_ACTIVE_VERSION", "canonical-v1:key-01", raising=False)
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Roles.__table__.create)
@@ -82,6 +85,9 @@ async def _scenario(env, monkeypatch):
                         await conn.execute(text(statement))
             assert tuple((await conn.execute(text("SELECT quantity,price,product_name,seller_id FROM order_items WHERE order_item_id=1"))).one()) == (1, Decimal("12.50"), None, None)
             assert (await conn.execute(text("SELECT COUNT(*) FROM schema_migrations WHERE version IN ('001_account_lifecycle','002_simulated_checkout')"))).scalar_one() == 2
+            spec=importlib.util.spec_from_file_location("upgrade007", "../database/migrations/007_checkout_core.py")
+            upgrade=importlib.util.module_from_spec(spec);spec.loader.exec_module(upgrade)
+            await upgrade.migrate(conn, apply=True)
             await conn.run_sync(Users.metadata.create_all)
         # 新建與升級後交易欄位、冪等索引及快照外鍵一致。
         fresh = create_async_engine(url.set(database=database + "_fresh"))
@@ -159,7 +165,8 @@ async def _scenario(env, monkeypatch):
             async def add(c, p, qty):
                 return check(await c.post("/cart", json={"product_id": p["product_id"], "quantity": qty}), 201)
 
-            c1, c2 = await add(a, p1, 2), await add(a, p2, 3)
+            same_seller = await product(s1, "same seller bean", price="3.25")
+            c1, c2 = await add(a, p1, 2), await add(a, same_seller, 3)
             untouched = await add(a, await product(s1, "unselected"), 1)
             check(await b.patch(f"/cart/{c1['cart_item_id']}", json={"quantity": 1}), 404)
             check(await b.delete(f"/cart/{c1['cart_item_id']}"), 404)
@@ -170,7 +177,7 @@ async def _scenario(env, monkeypatch):
             check(await b.delete(f"/cart/{remove['cart_item_id']}"), 204)
 
             def payload(*items):
-                return {"checkout_key": str(uuid4()), "items": [{"cart_item_id": item["cart_item_id"], "quantity": item["quantity"]} for item in items]}
+                return {"recipient":{"name":"test recipient","phone":"0","address":"fictional test address"}, "checkout_key": str(uuid4()), "items": [{"cart_item_id": item["cart_item_id"], "quantity": item["quantity"]} for item in items]}
 
             body = payload(c1, c2)
             for extra in ({"total": "1"}, {"user_id": identities['buyer2']['user_id']}, {"price": "1"}):
@@ -194,13 +201,14 @@ async def _scenario(env, monkeypatch):
             assert await snapshot() == before
             # 同一識別碼並行重送只有一張訂單、一次扣庫存。
             responses = await asyncio.gather(a.post('/orders/', json=body), a.post('/orders/', json=body))
-            created = [check(response) for response in responses]
+            assert sorted(r.status_code for r in responses)==[200,201]
+            created = [check(response,response.status_code) for response in responses]
             assert created[0]['order_id'] == created[1]['order_id']
             order_id = created[0]['order_id']
             assert Decimal(created[0]['total']) == Decimal("34.75")
             async with sessions() as db:
                 assert (await db.get(Products, p1['product_id'])).stock == 8
-                assert (await db.get(Products, p2['product_id'])).stock == 7
+                assert (await db.get(Products, same_seller['product_id'])).stock == 7
                 assert await db.get(CartItem, untouched['cart_item_id']) is not None
                 assert (await db.execute(select(func.count()).select_from(Orders).where(Orders.checkout_key == body['checkout_key']))).scalar_one() == 1
             conflict = {**body, 'items': [body['items'][0]]}
@@ -211,21 +219,34 @@ async def _scenario(env, monkeypatch):
             check(await b.post('/orders/', json=body), 409)
             other_cart = await add(b, p2, 1)
             other_body = {**payload(other_cart), 'checkout_key': body['checkout_key']}
-            other_order = check(await b.post('/orders/', json=other_body))
-            assert other_order['order_id'] != order_id and other_order['user_id'] == identities['buyer2']['user_id']
+            other_order = check(await b.post('/orders/', json=other_body),201)
+            assert other_order['order_id'] != order_id
+            async with sessions() as db:
+                assert (await db.get(Orders,other_order['order_id'])).user_id == identities['buyer2']['user_id']
             check(await a.post('/orders/', json=payload(c1)), 409)
             check(await b.get(f'/orders/{order_id}'), 403)
             details = check(await a.get(f'/order_items/by_order/{order_id}'))['items']
             assert len(details) == 2 and sum(Decimal(i['subtotal']) for i in details) == Decimal('34.75')
+            # Preserve old mixed-Seller read isolation with historical fixtures;
+            # the current creation API must reject mixed-Seller checkout.
+            async with sessions() as db:
+                historical=Orders(user_id=identities['buyer1']['user_id'],total=Decimal('34.75'))
+                db.add(historical);await db.flush()
+                historical_id=historical.order_id
+                for row,qty in ((p1,2),(p2,3)):
+                    db.add(OrderItems(order_id=historical_id,product_id=row['product_id'],
+                        product_name=row['name'],seller_id=row['owner_id'],quantity=qty,price=Decimal(row['price'])))
+                await db.commit()
+            historical_details=check(await a.get(f'/order_items/by_order/{historical_id}'))['items']
             for seller, name, own_p in [(s1, 'seller1', p1), (s2, 'seller2', p2)]:
                 sales = check(await seller.get('/orders/seller'))['items']
-                sales_order = next(order for order in sales if order['order_id'] == order_id)
+                sales_order = next(order for order in sales if order['order_id'] == historical_id)
                 assert all('total' not in order and 'user_id' not in order for order in sales)
-                assert check(await seller.get(f'/orders/{order_id}')) == sales_order
-                own = check(await seller.get(f'/order_items/by_order/{order_id}'))['items']
+                assert check(await seller.get(f'/orders/{historical_id}')) == sales_order
+                own = check(await seller.get(f'/order_items/by_order/{historical_id}'))['items']
                 assert len(own) == 1 and own[0]['seller_id'] == identities[name]['user_id']
                 assert 'order' not in own[0] and 'product' not in own[0]
-                other_item = next(i for i in details if i['product_id'] != own_p['product_id'])
+                other_item = next(i for i in historical_details if i['product_id'] != own_p['product_id'])
                 check(await seller.get(f"/order_items/{other_item['order_item_id']}"), 403)
             check(await a.patch(f"/order_items/{details[0]['order_item_id']}", json={"order_id": order_id, "product_id": p2['product_id'], "quantity": 1, "price": "1"}), 409)
             check(await admin.delete(f'/orders/{order_id}'), 409)
@@ -256,7 +277,7 @@ async def _scenario(env, monkeypatch):
             scarce = await product(s2, 'scarce', stock=5)
             ca, cb = await add(a, scarce, 3), await add(b, scarce, 3)
             requests = await asyncio.gather(a.post('/orders/', json=payload(ca)), b.post('/orders/', json=payload(cb)))
-            assert sorted(r.status_code for r in requests) == [200, 409]
+            assert sorted(r.status_code for r in requests) == [201, 409]
             async with sessions() as db:
                 assert (await db.get(Products, scarce['product_id'])).stock == 2
                 assert (await db.execute(select(func.count()).select_from(CartItem).where(CartItem.product_id == scarce['product_id']))).scalar_one() == 1
@@ -314,7 +335,7 @@ async def _scenario(env, monkeypatch):
                 assert len(results) == 2
                 for response in results:
                     assert not isinstance(response, Exception), repr(response)
-                    check(response)
+                    check(response,201 if response.request.method=="POST" else 200)
             async with sessions() as db:
                 assert await db.get(CartItem, untouched['cart_item_id']) is not None
             # 舊資料 NULL 不授予 Seller 權限，且不開放任意改寫。
