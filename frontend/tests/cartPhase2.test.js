@@ -200,10 +200,11 @@ test('decimal preview uses integer cents even for large quantities',()=>{
   assert.equal(cartAmount([item(1,20,{quantity:3,product:{price:'0.10'}})]),'0.30');
   assert.equal(cartAmount([item(1,20,{quantity:2147483647,product:{price:'99999999.99'}})]),'214748364678525163.53');
 });
-test('cart page has no checkout request or recipient/idempotency implementation',async()=>{
+test('cart page delegates Phase 3 checkout without reintroducing the obsolete direct order flow',async()=>{
   const page=await readFile(new URL('../src/views/Cart.vue',import.meta.url),'utf8');
-  assert.doesNotMatch(page,/\/orders\/|checkout_key|recipient|crypto\.randomUUID/);
-  assert.match(page,/class="checkout-btn" disabled/);
+  assert.doesNotMatch(page,/api\.post\(['"]\/orders|crypto\.randomUUID/);
+  assert.match(page,/useCheckout/);
+  assert.match(page,/checkout\.start/);
   const navbar=await readFile(new URL('../src/components/Navbar.vue',import.meta.url),'utf8');
   assert.match(navbar,/\[2, 3\]\.includes\(authStore\.user\?\.role_id\)/);
   const detail=await readFile(new URL('../src/views/ProductDetail.vue',import.meta.url),'utf8');

@@ -1,5 +1,7 @@
 # app/api/orders.py
-from fastapi import APIRouter, Depends, Request, BackgroundTasks, HTTPException
+from fastapi import APIRouter, Depends, Request, BackgroundTasks, HTTPException, Response, Cookie
+from sqlalchemy.exc import SQLAlchemyError
+from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import get_db
@@ -8,6 +10,7 @@ from app.models.users import Users
 
 from app.schemas.orders import (
     OrderCreate,
+    CheckoutDetail, CheckoutResult,
     CancellationCreate, CancellationReview, CancellationRead,
     SellerOrderRead,
     SellerOrderListResponse,
@@ -24,6 +27,7 @@ from app.services.order_service import (
     get_seller_orders_service,
     get_customer_orders_service,
     create_order_service,
+    get_checkout_result,
     update_order_status_service,
     delete_order_service
 )
@@ -34,24 +38,48 @@ from app.services.audit_log_service import record_sensitive_read
 
 router = APIRouter()
 
+
+async def checkout_user(request: Request, access_token: str | None = Cookie(default=None),
+                        db: AsyncSession = Depends(get_db)):
+    try:
+        return await get_current_user_from_cookie(request, access_token, db)
+    except SQLAlchemyError:
+        from app.services.order_service import checkout_error, _checkout_rollback
+        await _checkout_rollback(db)
+        raise checkout_error(503, 'CHECKOUT_RESULT_UNKNOWN', '目前無法確認結帳結果或身分，請稍後再試') from None
+
 # 序列化工具：把 ORM 轉成 Pydantic
 def serialize_order(order):
     return OrderRead.model_validate(order)
 
 # CREATE ORDER
-@router.post("/", response_model=OrderRead)
+@router.post("/", response_model=CheckoutDetail, status_code=201)
 @limiter.limit("5/minute")
 async def create_new_order(
     request: Request,
+    response: Response,
     background_tasks: BackgroundTasks,
     order: OrderCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: Users = Depends(get_current_user_from_cookie)
+    current_user: Users = Depends(checkout_user)
 ):
-    db_order = await create_order_service(
+    if request.query_params:
+        raise HTTPException(status_code=422, detail='Unexpected query parameters')
+    result = await create_order_service(
         db, request, background_tasks, current_user, order
     )
-    return serialize_order(db_order)
+    response.status_code = 200 if result.replayed else 201
+    return result
+
+
+@router.get('/checkout-result/{checkout_key}', response_model=CheckoutResult)
+@limiter.limit('30/minute')
+async def read_checkout_result(request: Request, checkout_key: UUID,
+                               db: AsyncSession = Depends(get_db),
+                               current_user: Users = Depends(checkout_user)):
+    if request.query_params or await request.body():
+        raise HTTPException(status_code=422, detail='Unexpected query or request body')
+    return await get_checkout_result(db, request, current_user, checkout_key)
 
 # 買家獲取訂單 (指定 User ID)
 @router.get("/user/{user_id}", response_model=OrderListResponse)

@@ -1,0 +1,88 @@
+{
+  "phase": "Phase 3 simulated checkout acceptance",
+  "date": "2026-12-21",
+  "base_commit": "0d1a68a404d2c473b2e57ca0d6ad5a5a8ae179a2",
+  "tested_branch": "feature/coffeehub-implementation-phase3",
+  "scope": [
+    "Batch 1 atomic backend checkout, stock DEDUCT, versioned HMAC idempotency and API-31",
+    "Batch 2 Vue checkout, fixed in-memory payload, scoped UUID recovery and identity isolation"
+  ],
+  "environment": {
+    "docker": "28.3.2",
+    "mysql": "8.0.46",
+    "nginx": "1.25.5",
+    "container_python": "3.11.18",
+    "chrome": "159.0.8154.108",
+    "isolation": "Docker backend with current app mounted read-only; isolated compiled Vue bundle served by Docker Nginx HTTPS; new MySQL named volume; dedicated Local image directory"
+  },
+  "results": {
+    "windows_backend_unit": {
+      "pass": 289,
+      "skipped": 5,
+      "fail": 0
+    },
+    "mysql_integration": {
+      "pass": 13,
+      "skipped": 0,
+      "fail": 0
+    },
+    "frontend_tests": {
+      "pass": 122,
+      "fail": 0
+    },
+    "chrome_docker_https_checks": {
+      "pass": 29,
+      "fail": 0
+    },
+    "docker_persistence_image_configuration_checks": {
+      "pass": 13,
+      "fail": 0
+    },
+    "additional_migration_checks": {
+      "pass": 9,
+      "fail": 0
+    },
+    "frontend_build": "PASS",
+    "compose_config": "PASS",
+    "nginx_config": "PASS",
+    "git_diff_check": "PASS",
+    "final_failures": 0
+  },
+  "skip_explanation": "Five backend cases are SKIPPED: one missing legacy JWT fixture and four Linux-specific Local Storage cases. They are not PASS.",
+  "validated": [
+    "Atomic Orders, historical OrderItems, stock decrement and one DEDUCT per item; only selected CartItems are removed.",
+    "Real MySQL last-unit concurrency, rollback fault injection, deadlock/lock timeout, Session revocation and ownership regression.",
+    "First checkout returns 201; identical key/content returns 200 with original order; changed content conflicts without duplicate stock deduction.",
+    "Commit acknowledgement loss preserves UUID; browser reload queries API-31 without another checkout POST or reconstructed recipient payload.",
+    "Auth lookup timeout and refresh timeout/503 clear sensitive memory while retaining applicable UUID; logout and identity switch clear inappropriate state.",
+    "Migration 007 upgrade preserves original Users, Products, CartItems, Orders and OrderItems; legacy fingerprints remain unversioned and no historical ledger or terminal time is fabricated.",
+    "Fresh and upgraded checkout column definitions agree; migration interruption/replay and invalid PK/FK/UNIQUE/CHECK or prefix-index structures are covered by MySQL integration cases.",
+    "Actual backend/frontend container recreation preserves original orders, items, stock, DEDUCT, cart, ImageAsset and Local image bytes; existing Session can retrieve the same order.",
+    "Local upload/reference and Nginx media restrictions work without GCS credentials.",
+    "Missing HMAC keys, non-test APP_ENV and disabled simulation switch reject checkout without partial order, stock or cart changes."
+  ],
+  "not_run": [
+    "Android Chrome",
+    "iPhone Safari",
+    "real GCS",
+    "production deployment",
+    "complete BFCache",
+    "physical network device failures"
+  ],
+  "evidence": {
+    "source": "Existing local acceptance summary and its JUnit, browser, Docker and migration result files; verified again before commit.",
+    "local_temporary_directory": "C:/Users/user/AppData/Local/Temp/coffeehub-phase3-accept-lymcugfk",
+    "files": [
+      "acceptance-summary.json",
+      "accept-unit.xml",
+      "accept-mysql.xml",
+      "browser-results.json",
+      "docker-results.json",
+      "migration-results.json"
+    ],
+    "source_summary_sha256": "4767fdd8b97e1d5140ee89397161697f65da546dd743d0fc915c7c29be78b16f",
+    "accepted_source_manifest_sha256": "7bfedf18697b0e48f0a389f0a8ff2f7f49f4de5b1e182f1759323ebcdd28e26f",
+    "source_manifest_scope": "26 uncommitted Phase 3 code/schema/test files, byte-for-byte verified against file_sha256 in the source summary. This acceptance record is additional documentation. Raw artifacts, scripts, credentials, images and volumes are not committed."
+  },
+  "conclusion": "Ready for a Phase 3 commit. This records completed isolated integration acceptance, not production deployment or all-device certification. No Phase 4 development."
+}

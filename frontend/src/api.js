@@ -40,8 +40,11 @@ installAuthRefresh(api, async () => {
   await axios.post(`${apiBaseURL}/auth/refresh-token`, {}, {
     withCredentials: true, headers: { 'X-CSRF-Token': await csrfToken() }
   });
-}, async () => {
-  useAuthStore().clearSession();
+}, async failure => {
+  const definitive = [401, 403].includes(failure?.response?.status);
+  useAuthStore().clearSession({
+    notify: definitive, preserveCheckoutKey: !definitive
+  });
   const path = window.location.hash.slice(1).split('?')[0] || '/';
   const publicPage = ['/', '/home', '/login', '/admin/login', '/register'].includes(path) || path.startsWith('/product/');
   if (!publicPage) window.location.hash = path.startsWith('/admin') ? '#/admin/login' : '#/login';

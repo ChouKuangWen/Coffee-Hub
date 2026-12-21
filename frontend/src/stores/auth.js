@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import api from '@/api';
 import { useCartStore } from './cart';
 import { notifySessionChanged } from '../sessionSync';
+import { clearCheckoutKeys, checkoutStorageKey } from '../utils/checkoutAttempt.js';
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -20,6 +21,7 @@ export const useAuthStore = defineStore('auth', {
     setLoginStatus(status, userData = null, { notify = true } = {}) {
       this.sessionRevision++;
       if (this.user?.user_id !== userData?.user_id || this.user?.role_id !== userData?.role_id) {
+        clearCheckoutKeys(status ? checkoutStorageKey(userData) : null);
         this.identityEpoch++;
         useCartStore().$reset();
       }
@@ -30,12 +32,13 @@ export const useAuthStore = defineStore('auth', {
 
     // 2. 初始化檢查：給 Navbar.vue 在 onMounted 時呼叫
     // 確保重新整理頁面後，能自動根據 Cookie/Token 恢復登入狀態
-    clearSession({ notify = true } = {}) {
+    clearSession({ notify = true, preserveCheckoutKey = false } = {}) {
+      if (!preserveCheckoutKey) clearCheckoutKeys();
       const hadIdentity = this.isLoggedIn || this.user !== null;
       this.sessionRevision++;
       useCartStore().$reset();
-      this.identityEpoch++;
       this.isLoggedIn = false;
+      this.identityEpoch++;
       this.user = null;
       if (notify && hadIdentity) notifySessionChanged();
     },
@@ -51,7 +54,10 @@ export const useAuthStore = defineStore('auth', {
         }
       } catch (err) {
         if (revision !== this.sessionRevision) return this.isLoggedIn;
-        this.clearSession({ notify: false });
+        // A transient identity-check outage does not prove an in-flight order
+        // failed. Clear personal state but retain only the scoped recovery UUID.
+        this.clearSession({ notify: false,
+          preserveCheckoutKey: ![401, 403].includes(err.response?.status) });
         return false;
       } finally {
         this.isInitialized = true;
@@ -60,12 +66,13 @@ export const useAuthStore = defineStore('auth', {
 
     // 3. 登出邏輯：集中管理登出
     async logout() {
+      const epoch = this.identityEpoch;
       try {
         await api.post('/auth/logout');
       } catch (err) {
         throw new Error('登出未完成，請稍後重試。');
       }
-      this.clearSession();
+      if (epoch === this.identityEpoch) this.clearSession();
     }
   }
 });

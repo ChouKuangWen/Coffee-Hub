@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     COOKIE_SAMESITE: str = "lax"
     AUDIT_DELETE_ENABLED: bool = False
     ENABLE_SIMULATED_CHECKOUT: bool = False
+    # Separate from JWT keys. Retain old version entries during key rotation.
+    CHECKOUT_HMAC_KEYS: dict[str, str] = {}
+    CHECKOUT_HMAC_ACTIVE_VERSION: str = "canonical-v1:key-01"
     # 圖片使用獨立、顯式設定的 bucket，不回退到舊 GCP_BUCKET_NAME。
     IMAGE_STORAGE_ENABLED: bool = False
     IMAGE_STORAGE_BACKEND: str = "gcs"

@@ -55,6 +55,8 @@ async def _scenario(env, monkeypatch):
     env.app.state.limiter.enabled = False
     monkeypatch.setattr(order_service.settings, 'APP_ENV', 'test', raising=False)
     monkeypatch.setattr(order_service.settings, 'ENABLE_SIMULATED_CHECKOUT', True, raising=False)
+    monkeypatch.setattr(order_service.settings, 'CHECKOUT_HMAC_KEYS', {'canonical-v1:key-01':'isolated-checkout-test-key-32-bytes-long'}, raising=False)
+    monkeypatch.setattr(order_service.settings, 'CHECKOUT_HMAC_ACTIVE_VERSION', 'canonical-v1:key-01', raising=False)
     try:
         async with engine.begin() as conn:
             for table in (Roles.__table__, Users.__table__, Products.__table__, AuditLog.__table__):
@@ -135,12 +137,27 @@ async def _scenario(env, monkeypatch):
             p2 = check(await s2.post('/products/', json={'name':'two','price':'5','stock':30}), 201)
 
             async def order(c=a, mixed=True, source=None):
-                entries = []
                 selected = [(source,2)] if source is not None else ([(p1,2),(p2,3)] if mixed else [(p1,2)])
+                if mixed and source is None:
+                    # Legacy lifecycle regression only: seed a historical mixed order.
+                    # Current POST /orders/ may not create this obsolete shape.
+                    from decimal import Decimal
+                    async with sessions() as db:
+                        legacy=Orders(user_id=4,status=p1.get('status','待出貨'),
+                            total=sum(Decimal(p['price'])*qty for p,qty in selected),stock_deducted=True)
+                        db.add(legacy);await db.flush()
+                        for p,qty in selected:
+                            row=await db.get(Products,p['product_id']);row.stock-=qty
+                            db.add(OrderItems(order_id=legacy.order_id,product_id=p['product_id'],
+                                product_name=p['name'],seller_id=p['owner_id'],quantity=qty,price=Decimal(p['price'])))
+                        await db.commit()
+                        return legacy.order_id
+                entries=[]
                 for p, quantity in selected:
-                    item = check(await c.post('/cart', json={'product_id':p['product_id'],'quantity':quantity}), 201)
+                    item=check(await c.post('/cart',json={'product_id':p['product_id'],'quantity':quantity}),201)
                     entries.append({'cart_item_id':item['cart_item_id'],'quantity':item['quantity']})
-                created = check(await c.post('/orders/', json={'checkout_key':str(uuid4()),'items':entries}))
+                created=check(await c.post('/orders/',json={'checkout_key':str(uuid4()),'items':entries,
+                    'recipient':{'name':'test recipient','phone':'0','address':'fictional address'}}),201)
                 assert created['status'] == '待出貨'
                 return created['order_id']
 
