@@ -54,6 +54,13 @@ class OrderUpdateStatus(BaseModel):
     status: OrderStatus # 強制驗證傳入的值
     model_config = ConfigDict(extra="forbid")
 
+    @field_validator('status')
+    @classmethod
+    def permitted_target(cls, value):
+        if value not in (OrderStatus.SHIPPED, OrderStatus.COMPLETED):
+            raise ValueError('只允許已出貨或已完成')
+        return value
+
 # 回傳訂單資料用
 class OrderRead(OrderBase):
     order_id: int
@@ -100,8 +107,15 @@ class CancellationCreate(BaseModel):
 
 class CancellationReview(BaseModel):
     decision: Literal["approved", "rejected"]
-    review_note: Optional[str] = Field(None, max_length=500)
+    review_note: Optional[str] = Field(None, max_length=500, validate_default=True)
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator('review_note')
+    @classmethod
+    def rejection_note(cls, value, info):
+        if info.data.get('decision') == 'rejected' and not value:
+            raise ValueError('拒絕時須填寫非空白備註，長度為1～500字')
+        return value
 
 
 class CancellationRead(BaseModel):
@@ -109,11 +123,14 @@ class CancellationRead(BaseModel):
     order_id: int
     requested_by: int
     reason: str
-    status: Literal["pending", "approved", "rejected"]
+    status: Literal["pending", "approved", "rejected", "closed_by_admin"]
     created_at: datetime
     reviewed_by: Optional[int] = None
     reviewed_at: Optional[datetime] = None
     review_note: Optional[str] = None
+    closed_by: Optional[int] = None
+    closed_at: Optional[datetime] = None
+    closure_reason: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -161,3 +178,39 @@ class CheckoutDetail(CheckoutSummary):
 class CheckoutResult(BaseModel):
     checkout_key: UUID
     order: CheckoutSummary
+
+
+class SpecialCancelResult(BaseModel):
+    order: CheckoutSummary
+    cancellation: Optional[CancellationRead]
+
+
+class OrderDetail(CheckoutSummary):
+    seller_id: Optional[int]
+    items: List[CheckoutLine]
+    recipient_state: Literal['provided', 'missing', 'cleared', 'expired']
+    recipient_masked: bool = False
+    recipient: Optional[RecipientView]
+    pending_cancellation: Optional[CancellationRead]
+
+
+class LegacySalesView(BaseModel):
+    order_id: int
+    status: OrderStatus
+    created_at: Optional[datetime]
+    legacy: Literal[True] = True
+    items: List[CheckoutLine]
+    seller_total: Money
+    allowed_actions: List[str]
+
+
+class OrderQueryPage(BaseModel):
+    items: List[CheckoutSummary | LegacySalesView]
+    total: int
+    page: int
+    limit: int
+
+
+class OrderLineCollection(BaseModel):
+    items: List[CheckoutLine]
+    total: int

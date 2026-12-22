@@ -150,6 +150,17 @@ for (const status of [undefined, 503, 401, 403]) {
   });
 }
 
+test('generic uncertain order warning survives transient auth clearing but not logout or another identity', async () => {
+  const { auth, reject } = fixture();
+  auth.orderOutcomeUncertain = true;
+  const pending = auth.checkAuth(); reject(new Error('temporary outage')); await pending;
+  assert.equal(auth.user, null); assert.equal(auth.orderOutcomeUncertain, true);
+  auth.setLoginStatus(true, { user_id: 2, role_id: 3 });
+  assert.equal(auth.orderOutcomeUncertain, false);
+  auth.orderOutcomeUncertain = true; auth.clearSession();
+  assert.equal(auth.orderOutcomeUncertain, false);
+});
+
 test('checkout-specific identity timeout clears its sensitive memory but retains scoped UUID', async () => {
   const values = new Map();
   const storage = { get length() { return values.size; }, key: i => [...values.keys()][i],

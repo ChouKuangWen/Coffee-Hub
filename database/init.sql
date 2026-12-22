@@ -215,6 +215,7 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
     `target_id` VARCHAR(100) DEFAULT NULL COMMENT '受影響的對象ID',
     
     `status` VARCHAR(20) NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS / FAIL',
+    reason VARCHAR(500) NULL,
     `error_message` TEXT DEFAULT NULL COMMENT '錯誤訊息（失敗時使用）',
     
     `before_data` JSON DEFAULT NULL COMMENT '變更前資料',
@@ -268,6 +269,12 @@ CREATE TABLE IF NOT EXISTS order_cancellations (
     reviewed_by INT NULL,
     reviewed_at DATETIME NULL,
     review_note VARCHAR(500) NULL,
+    closed_by INT NULL,
+    closed_at DATETIME(6) NULL,
+    closure_reason VARCHAR(500) NULL,
+    pending_order_id INT GENERATED ALWAYS AS (CASE WHEN status = 'pending' THEN order_id ELSE NULL END) STORED,
+    UNIQUE KEY uq_cancellation_pending(pending_order_id),
+    CONSTRAINT fk_cancellation_closed_by FOREIGN KEY(closed_by) REFERENCES users(user_id) ON DELETE RESTRICT,
     INDEX ix_order_cancellations_order_id(order_id),
     FOREIGN KEY(order_id) REFERENCES orders(order_id),
     FOREIGN KEY(requested_by) REFERENCES users(user_id),

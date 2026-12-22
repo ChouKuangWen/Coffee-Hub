@@ -1,275 +1,148 @@
 <script setup>
-import { ref, onMounted, computed, reactive } from "vue";
-import { useRouter } from "vue-router";
-import api from "@/api";
+import { computed, reactive, watch, onMounted, onBeforeUnmount } from 'vue';
+import { useRoute } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
+import api from '@/api';
+import { useOrders } from '@/composables/useOrders.js';
 
-// --- 狀態管理 ---
-const salesMode = ref(false);
-const orders = ref([]); // 儲存所有訂單列表 (OrderRead)
-const loading = ref(true); // 頁面整體載入狀態
-const currentUserId = ref(null); // 當前登入的使用者 ID
-const currentUserRole = ref(null); // 當前登入的使用者角色 ID
+const props = defineProps({ mode: { type: String, default: 'buyer' } });
+const route = useRoute(), auth = useAuthStore();
+const context = reactive({ mode: props.mode, id: route.params.id ?? null });
+const orders = useOrders(api, auth, context);
+const { items, total, page, limit, detail, history, loading, processing, error, notice, requestId,
+  fieldError, action, reason, reviewNote, needsRefresh, basePath, legacySales, pending,
+  canRequest, canReview, canShip, canSpecial, canComplete } = orders;
+const title = computed(() => ({ buyer: '我的訂單', sales: '銷售訂單', admin: '訂單管理' }[props.mode]));
+const cancellationStatus = status => ({ pending: '等待對方處理', approved: '已同意', rejected: '已拒絕', closed_by_admin: '已由 Admin 特殊取消結束' }[status] || '未提供');
+const recipientLabel = computed(() => ({ provided: '已提供', missing: '未提供', expired: '已逾期，待清理', cleared: '已清理' }[detail.value?.recipient_state] || '未提供'));
+const confirmation = computed(() => ({ request: '確認提出取消申請？申請不代表訂單立即取消，也不會立即退庫存。',
+  approved: '確認同意取消整張訂單，並由後端驗證後退還庫存？', rejected: '確認拒絕此取消申請？訂單及庫存維持不變。',
+  special: '將取消整張訂單並依後端確認結果退回庫存。請勿填入不必要的個資。',
+  ship: '確認將本人整張訂單標示為模擬已出貨？這不會建立真實物流。',
+  complete: '確認將訂單標示為模擬已完成？這不代表真實物流送達。' }[action.value]));
+const money = value => value == null ? '未提供' : String(value);
+const date = value => value ? new Date(value).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }) : '未提供';
 
-// 儲存已展開的訂單明細
-// 結構: { order_id: [item1, item2], ... }
-const expandedDetails = ref({});
-const loadingDetailsId = ref(null);
-const cancellations = ref({});
-const processing = ref(false);
-let viewVersion = 0; // 正在載入明細的 order_id
-
-const searchKeyword = ref("");
-
-const router = useRouter();
-
-
-// --- 權限與資料獲取 ---
-
-// 1. 取得當前登入使用者資訊 (判斷權限)
-const fetchCurrentUser = async () => { 
-  try {
-    const res = await api.get("/auth/me"); 
-    currentUserId.value = res.data.user_id;
-    currentUserRole.value = res.data.role_id;
-  } catch (err) {
-    router.push("/login"); // 若未登入或 token 無效，跳回登入頁
-  } finally {
-    loading.value = false;
-  }
+watch([() => props.mode, () => route.params.id, () => auth.identityEpoch, () => auth.isLoggedIn,
+  () => auth.user?.user_id, () => auth.user?.role_id], () => {
+  context.mode = props.mode; context.id = route.params.id ?? null;
+  void orders.load(1);
+}, { immediate: true, flush: 'sync' });
+// Hide personal data before BFCache capture and revalidate on return. The
+// application's existing Session sync remains responsible for authentication.
+let lifecycle = 0;
+const hide = () => { lifecycle++; orders.reset(); };
+const restore = async event => {
+  if (!event.persisted) return;
+  const epoch = auth.identityEpoch, visit = ++lifecycle;
+  if (await auth.checkAuth() && visit === lifecycle && epoch === auth.identityEpoch) await orders.load();
 };
-
-// 2. 讀取訂單列表 (配合 API 分離架構)
-const fetchOrders = async () => {
-  const version = ++viewVersion;
-  orders.value = [];
-  expandedDetails.value = {};
-  cancellations.value = {};
-  try {
-    let res;
-
-    if (currentUserRole.value === 1) {
-      // Admin
-      res = await api.get("/orders/all");
-    } else if (currentUserRole.value === 2 && salesMode.value) {
-      // Seller
-      res = await api.get("/orders/seller");
-    } else {
-      // Customer
-      res = await api.get(`/orders/user/${currentUserId.value}`);
-    }
-
-    if (version === viewVersion) orders.value = res.data.items || [];
-
-  } catch (err) {
-    alert("無法取得訂單資料：" + (err.response?.data?.detail || err.message));
-  }
-};
-
-// --- 核心邏輯 ---
-
-// 搜尋過濾 (按訂單 ID 或總金額)
-const filteredOrders = computed(() => {
-  if (!searchKeyword.value) return orders.value;
-  const keyword = searchKeyword.value.toLowerCase();
-  
-  return orders.value.filter(order =>
-    // 搜尋訂單 ID
-    order.order_id.toString().includes(keyword) ||
-    // 搜尋狀態
-    order.status_label.includes(keyword) ||
-    // 搜尋總金額
-    (order.total ?? order.seller_total).toString().includes(keyword)
-  );
-});
-
-// 判斷是否已展開 (Computed Property)
-const isExpanded = (orderId) => !!expandedDetails.value[orderId];
-
-// 獲取並展開/收起訂單明細
-const toggleDetails = async (orderId) => {
-  if (!orderId) return;
-  // 如果已經展開了，就收起來（切換功能）
-  if (isExpanded(orderId)) {
-    delete expandedDetails.value[orderId];
-    return;
-  }
-
-  try {
-    const version = viewVersion;
-    loadingDetailsId.value = orderId;
-    const res = await api.get(`/order_items/by_order/${orderId}`, { params: { sales: salesMode.value } });
-    if (version !== viewVersion) return;
-    expandedDetails.value[orderId] = res.data.items || [];
-    if (!salesMode.value) {
-      const response = await api.get(`/orders/${orderId}/cancellation-requests`);
-      if (version === viewVersion) cancellations.value[orderId] = response.data;
-    }
-  } catch (err) {
-  } finally {
-    loadingDetailsId.value = null;
-  }
-};
-
-const requestCancellation = async (orderId) => {
-  if (processing.value) return;
-  const reason = window.prompt('請填寫取消原因（最多 500 字）。申請不會立即取消或退還庫存。');
-  if (!reason?.trim()) return;
-  processing.value = true;
-  try {
-    await api.post(`/orders/${orderId}/cancellation-requests`, { reason: reason.trim() });
-    alert('取消申請已送出，等待 Admin 審核；尚未退還庫存。');
-    await fetchOrders();
-  } catch (err) {
-    alert(err.response?.data?.detail || '取消申請失敗');
-  } finally { processing.value = false; }
-};
-
-const reviewCancellation = async (id, decision) => {
-  if (processing.value || !confirm(decision === 'approved' ? '核准取消並一次性退還測試庫存？' : '拒絕此取消申請？')) return;
-  const review_note = window.prompt('審核備註（選填，最多 500 字）');
-  if (review_note === null) return;
-  processing.value = true;
-  try {
-    await api.patch(`/orders/cancellation-requests/${id}`, { decision, review_note: review_note.trim() || null });
-    alert('審核已完成。');
-    await fetchOrders();
-  } catch (err) {
-    alert(err.response?.data?.detail || '審核失敗，未完成異動');
-  } finally { processing.value = false; }
-};
-
-const changeStatus = async (orderId, status) => {
-  if (processing.value || !confirm(status === '已出貨' ? '標記本人所有品項為測試已出貨？任一品項出貨後不能一般整單取消。' : '全部已出貨，確認將模擬訂單標記已完成？')) return;
-  processing.value = true;
-  try {
-    await api.patch(`/orders/${orderId}/status`, { status });
-    await fetchOrders();
-  } catch (err) {
-    alert(err.response?.data?.detail || '狀態更新失敗');
-  } finally { processing.value = false; }
-};
-
-// --- 初始化 ---
-onMounted(async () => {
-  await fetchCurrentUser(); 
-  if (currentUserId.value) {
-    await fetchOrders();
-  }
+onMounted(() => { window.addEventListener('pagehide', hide); window.addEventListener('pageshow', restore); });
+onBeforeUnmount(() => {
+  lifecycle++;
+  window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', restore); orders.dispose();
 });
 </script>
-
 <template>
   <div class="order-page member-page">
-    <h2 class="title">模擬訂單查詢</h2>
-    <p>測試交易，不代表付款或物流。</p>
-    <label v-if="currentUserRole === 2"><input type="checkbox" v-model="salesMode" @change="fetchOrders()" :disabled="processing">銷售查詢（僅本人品項與金額）</label>
+    <h1 class="title">{{ title }}</h1>
+    <p>僅供模擬交易，不代表真實付款、配送或送達。</p>
+    <nav class="order-navigation" aria-label="訂單模式">
+      <router-link v-if="[2,3].includes(auth.user?.role_id)" to="/orders">我的訂單</router-link>
+      <router-link v-if="auth.user?.role_id === 2" to="/seller/orders">銷售訂單</router-link>
+      <router-link v-if="context.id" :to="basePath">返回訂單列表</router-link>
+    </nav>
+    <button :disabled="loading || processing" @click="orders.load()">重新查詢</button>
+    <p v-if="error" role="alert">{{ error }} <small v-if="requestId">追蹤碼：{{ requestId }}</small></p>
+    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="loading" role="status">載入中…</p>
 
-    <div class="controls">
-      <input
-        v-model="searchKeyword"
-        class="search-input"
-        placeholder="🔍 搜尋訂單 ID 或狀態"
-      />
-    </div>
-
-    <div class="table-card">
-      <table>
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th v-if="!salesMode">買家 ID</th>
-            <th>{{ salesMode ? '本人銷售商品金額' : '商品金額' }} (TWD)</th>
-            <th>狀態</th>
-            <th>下單時間</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <template v-for="order in filteredOrders" :key="order.order_id">
-            <tr>
-              <td>{{ order.order_id }}</td>
-              <td v-if="!salesMode">{{ order.user_id }}</td>
-              <td>{{ order.total ?? order.seller_total }}</td>
-              <td>
-                <span class="status-badge">整單：{{ order.status_label }}</span>
-                <span v-if="salesMode">／本人品項：{{ order.seller_shipment_status }}</span>
-              </td>
-              <td>{{ order.created_at ? new Date(order.created_at).toLocaleDateString() : '無資料' }}</td>
-              <td>
-                <button 
-                  class="detail-btn" 
-                  @click="toggleDetails(order?.order_id)"
-                >
-                  <span v-if="loadingDetailsId === order.order_id">載入中...</span>
-                  <span v-else>
-                    {{ isExpanded(order.order_id)? ' 收起明細' : ' 查看明細' }}
-                  </span>
-                </button>
-                <button v-if="salesMode && order.can_ship" :disabled="processing" @click="changeStatus(order.order_id, '已出貨')">本人品項出貨</button>
-                <button v-if="currentUserRole === 1 && order.status === '已出貨'" :disabled="processing" @click="changeStatus(order.order_id, '已完成')">標記已完成</button>
-                <button v-if="!salesMode && currentUserRole !== 1 && ['待付款', '已付款', '待出貨'].includes(order.status)" :disabled="processing" @click="requestCancellation(order.order_id)">申請取消</button>
-              </td>
+    <template v-if="!context.id">
+      <div class="table-card">
+        <table>
+          <thead><tr><th>訂單編號</th><th>建立時間</th><th>狀態</th><th v-if="mode !== 'buyer'">歷史買家帳號</th><th>成交金額（TWD）</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="entry in items" :key="entry.order_id">
+              <td>#{{ entry.order_id }}</td><td>{{ date(entry.created_at) }}</td><td>{{ entry.status }}</td>
+              <td v-if="mode !== 'buyer'">{{ entry.buyer_username ?? '未提供' }}</td>
+              <td>{{ mode === 'sales' && entry.legacy ? '本人商品：' : '' }}{{ money(mode === 'sales' && entry.legacy ? entry.seller_total : entry.total) }}</td>
+              <td><router-link :to="`${basePath}/${entry.order_id}`">查看詳細與操作</router-link></td>
             </tr>
+            <tr v-if="!loading && !error && !items.length"><td colspan="6">目前沒有訂單資料</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="order-pagination">
+        <button :disabled="loading || page <= 1" @click="orders.load(page - 1)">上一頁</button>
+        <span>第 {{ page }} 頁，共 {{ total }} 筆</span>
+        <button :disabled="loading || page * limit >= total" @click="orders.load(page + 1)">下一頁</button>
+        <label>每頁 <select v-model.number="limit" :disabled="loading" @change="orders.load(1)"><option :value="10">10</option><option :value="25">25</option><option :value="50">50</option></select> 筆</label>
+      </div>
+    </template>
 
-            <tr v-if="isExpanded(order.order_id)" class="order-details-row">
-              <td colspan="6">
-                <div class="detail-container">
-                  <table class="inner-table">
-                    <thead>
-                      <tr>
-                        <th>項目 ID</th>
-                        <th>商品名稱</th>
-                        <th>賣家</th>
-                        <th>數量</th>
-                        <th>單價</th>
-                        <th>小計</th>
-                        <th>品項出貨</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="item in expandedDetails[order.order_id]" :key="item.order_item_id">
-                        <td>{{ item.order_item_id }}</td>
-                        <td>{{ item.product_name || '舊資料無名稱快照' }}</td>
-                        <td>{{ item.seller_id ?? '舊資料無賣家快照' }}</td>
-                        <td>{{ item.quantity }}</td>
-                        <td>${{ item.price }}</td>
-                        <td>${{ item.subtotal }}</td>
-                        <td>{{ item.shipped_at ? '已出貨' : '未出貨' }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <section v-if="!salesMode">
-                    <h4>取消申請紀錄</h4>
-                    <p v-if="!cancellations[order.order_id]?.length">尚無取消申請</p>
-                    <div v-for="entry in cancellations[order.order_id]" :key="entry.cancellation_id">
-                      <p>#{{ entry.cancellation_id }} {{ { pending: '待審核', approved: '已核准', rejected: '已拒絕' }[entry.status] }}：{{ entry.reason }}</p>
-                      <p v-if="entry.review_note">審核備註：{{ entry.review_note }}</p>
-                      <template v-if="currentUserRole === 1 && entry.status === 'pending'">
-                        <button :disabled="processing" @click="reviewCancellation(entry.cancellation_id, 'approved')">核准取消及退庫存</button>
-                        <button :disabled="processing" @click="reviewCancellation(entry.cancellation_id, 'rejected')">拒絕取消</button>
-                      </template>
-                    </div>
-                  </section>
-                  <div class="detail-summary">
-                    <strong>{{ salesMode ? '本人銷售商品金額：' : '模擬訂單商品金額：' }}</strong> ${{ order.total ?? order.seller_total }}
-                  </div>
-                </div>
-              </td>
-            </tr>
-          </template>
-          <tr v-if="filteredOrders.length === 0">
-            <td colspan="6" class="text-center p-4 text-gray-500">
-              查無訂單資料
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <section v-else-if="detail" class="table-card">
+      <h2>訂單 #{{ detail.order_id }} · {{ detail.status }}</h2>
+      <p>建立時間：{{ date(detail.created_at) }}</p>
+      <p v-if="!legacySales">歷史買家帳號：{{ detail.buyer_username ?? '未提供' }}</p>
+      <p v-if="legacySales">舊混合訂單：僅提供本人可信明細及本人商品金額，不開放一般取消。</p>
+      <div class="order-table-scroll">
+        <table class="inner-table"><thead><tr><th>成交商品</th><th>單價</th><th>數量</th><th>小計</th><th>出貨</th></tr></thead>
+          <tbody><tr v-for="line in detail.items" :key="line.order_item_id">
+            <td>{{ line.product_name ?? '未提供' }}</td><td>{{ money(line.price) }}</td><td>{{ line.quantity }}</td><td>{{ money(line.subtotal) }}</td><td>{{ line.shipped_at ? '已出貨' : '未出貨' }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p class="detail-summary">{{ legacySales ? '本人商品金額' : '成交總額' }}（TWD）：{{ money(legacySales ? detail.seller_total : detail.total) }}</p>
+      <section v-if="!legacySales" class="recipient">
+        <h3>收件資料：{{ recipientLabel }}</h3>
+        <p v-if="detail.recipient_masked">電話及地址已遮罩；這不表示資料庫已清除。</p>
+        <dl v-if="detail.recipient_state === 'provided' && detail.recipient">
+          <dt>姓名</dt><dd>{{ detail.recipient.name ?? '未提供' }}</dd>
+          <dt>電話</dt><dd>{{ detail.recipient_masked ? '***' : (detail.recipient.phone ?? '未提供') }}</dd>
+          <dt>地址</dt><dd>{{ detail.recipient_masked ? '***' : (detail.recipient.address ?? '未提供') }}</dd>
+        </dl>
+      </section>
+      <section v-if="!legacySales">
+        <h3>取消申請歷史</h3>
+        <p v-if="pending">等待對方處理；申請尚未使訂單取消，待審期間不能出貨。</p>
+        <p v-if="!history.length">尚無取消申請</p>
+        <article v-for="entry in history" :key="entry.cancellation_id" class="cancellation-entry">
+          <p>#{{ entry.cancellation_id }} · {{ cancellationStatus(entry.status) }}</p>
+          <p>申請人 ID：{{ entry.requested_by }} · {{ date(entry.created_at) }}</p><p>原始原因：{{ entry.reason }}</p>
+          <p v-if="entry.reviewed_by != null">審核者 ID：{{ entry.reviewed_by }} · {{ date(entry.reviewed_at) }}</p>
+          <p v-if="entry.review_note">審核備註：{{ entry.review_note }}</p>
+          <p v-if="entry.closed_by != null">Admin 結束者 ID：{{ entry.closed_by }} · {{ date(entry.closed_at) }} · {{ entry.closure_reason }}</p>
+        </article>
+      </section>
+      <div class="order-actions" v-if="!processing && !needsRefresh">
+        <button v-if="canRequest" @click="orders.begin('request')">申請取消</button>
+        <template v-if="canReview"><button @click="orders.begin('approved')">同意取消</button><button @click="orders.begin('rejected')">拒絕取消</button></template>
+        <button v-if="canShip" @click="orders.begin('ship')">模擬出貨</button>
+        <button v-if="canSpecial" @click="orders.begin('special')">Admin 特殊取消</button>
+        <button v-if="canComplete" @click="orders.begin('complete')">標記模擬已完成</button>
+      </div>
+      <form v-if="action" @submit.prevent="orders.submit" class="order-confirmation">
+        <p>{{ confirmation }}</p>
+        <label v-if="['request','special'].includes(action)">原因（1～500 字）<textarea v-model="reason" maxlength="500" required :disabled="processing" /></label>
+        <label v-if="['approved','rejected'].includes(action)">審核備註（{{ action === 'rejected' ? '必填 1～500 字' : '選填，最多 500 字' }}）<textarea v-model="reviewNote" maxlength="500" :required="action === 'rejected'" :disabled="processing" /></label>
+        <p v-if="fieldError" role="alert">{{ fieldError }}</p>
+        <button type="submit" :disabled="processing || loading">{{ processing ? '處理中…' : '確認送出' }}</button>
+        <button type="button" :disabled="processing" @click="orders.cancelAction">返回</button>
+      </form>
+    </section>
   </div>
 </template>
-
-
 <style scoped>
+.order-navigation, .order-pagination, .order-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; align-items: center; }
+.order-confirmation { background: #fff5df; padding: 16px; border-radius: 8px; margin-top: 16px; }
+.order-confirmation label { display: block; }
+.order-confirmation textarea { display: block; box-sizing: border-box; width: 100%; min-height: 90px; margin: 8px 0; }
+.cancellation-entry { border-top: 1px solid #ddd; padding: 8px 0; overflow-wrap: anywhere; }
+.recipient dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+.order-table-scroll { overflow-x: auto; }
+button { cursor: pointer; padding: 8px 12px; margin: 4px; }
+button:disabled { cursor: default; opacity: .6; }
+@media (max-width: 600px) { .member-page { padding: 16px 8px; } .table-card { padding: 10px; } th, td { padding: 8px; } }
 /* 繼承會員管理頁面的基礎樣式 */
 .member-page {
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue",

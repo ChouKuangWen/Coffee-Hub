@@ -43,6 +43,16 @@ def account_lifecycle_request(request):
             r"/users/(?:seller-applications/[^/]+|[^/]+/activation)", path)))
 
 
+def order_read_request(request):
+    return request.method == 'GET' and (
+        bool(re.fullmatch(r'/orders/(?:user/[^/]+|seller|all|[^/]+)', request.url.path))
+        or request.url.path.startswith('/order_items/'))
+
+
+def order_lifecycle_request(request):
+    return bool(re.fullmatch(r'/orders/(?:[^/]+/(?:cancellation-requests|special-cancel|status)|cancellation-requests/[^/]+)', request.url.path))
+
+
 # 已整合的認證與會員查詢 API 使用安全錯誤格式，其餘保留既有契約。
 @app.exception_handler(StarletteHTTPException)
 async def auth_http_error(request, exc):
@@ -50,10 +60,12 @@ async def auth_http_error(request, exc):
     image_request = request.url.path.startswith('/upload/')
     cart_request = request.url.path == '/cart' or request.url.path.startswith('/cart/')
     checkout_request = (request.method == 'POST' and request.url.path == '/orders/') or request.url.path.startswith('/orders/checkout-result/')
+    order_read = order_read_request(request)
+    order_lifecycle = order_lifecycle_request(request)
     member_read = member_read_request(request)
     profile_update = profile_update_request(request)
     account_lifecycle = account_lifecycle_request(request)
-    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle and not product_request and not image_request and not cart_request and not checkout_request:
+    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle and not product_request and not image_request and not cart_request and not checkout_request and not order_read and not order_lifecycle:
         return await http_exception_handler(request, exc)
     login_entry = request.url.path in ("/auth/login", "/auth/admin/login")
     code = {
@@ -84,10 +96,17 @@ async def auth_http_error(request, exc):
                 409: 'INSUFFICIENT_STOCK', 422: 'INVALID_INPUT', 503: 'SERVICE_UNAVAILABLE'}.get(exc.status_code)
         if exc.status_code == 403 and exc.detail == '不得加入或更新本人商品':
             code = 'SELF_PURCHASE_FORBIDDEN'
+    if order_read and not checkout_request:
+        code = {401: 'AUTH_INVALID', 403: 'ROLE_FORBIDDEN', 404: 'RESOURCE_NOT_FOUND',
+                422: 'INVALID_INPUT', 503: 'AUDIT_UNAVAILABLE'}.get(exc.status_code)
     if checkout_request:
         code = getattr(exc, 'checkout_code', None) or {
             401:'AUTH_INVALID', 403:'ROLE_FORBIDDEN', 422:'INVALID_INPUT',
             503:'CHECKOUT_RESULT_UNKNOWN', 500:'CHECKOUT_FAILED'}.get(exc.status_code)
+    if order_lifecycle:
+        code = getattr(exc, 'lifecycle_code', None) or {
+            401: 'AUTH_INVALID', 403: 'ROLE_FORBIDDEN', 404: 'RESOURCE_NOT_FOUND',
+            409: 'ORDER_STATE_CONFLICT', 422: 'INVALID_INPUT', 503: 'AUDIT_UNAVAILABLE'}.get(exc.status_code)
     if code is None:
         return await http_exception_handler(request, exc)
     return JSONResponse(status_code=exc.status_code, content={
@@ -108,7 +127,8 @@ async def safe_validation_error(request, exc):
             or request.url.path == '/products' or request.url.path.startswith('/products/')
             or request.url.path.startswith('/upload/')
             or request.url.path == '/cart' or request.url.path.startswith('/cart/')
-            or request.url.path == '/orders/' or request.url.path.startswith('/orders/checkout-result/')):
+            or request.url.path == '/orders/' or request.url.path.startswith('/orders/checkout-result/')
+            or order_read_request(request) or order_lifecycle_request(request)):
         forbidden = profile_update_request(request) and any(error['type'] == 'extra_forbidden' for error in exc.errors())
         content.update(code="FIELD_FORBIDDEN" if forbidden else "INVALID_INPUT",
                        request_id=getattr(request.state, "request_id", None))

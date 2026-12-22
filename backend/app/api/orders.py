@@ -1,7 +1,8 @@
 # app/api/orders.py
-from fastapi import APIRouter, Depends, Request, BackgroundTasks, HTTPException, Response, Cookie
+from fastapi import APIRouter, Depends, Request, BackgroundTasks, HTTPException, Response, Cookie, Query, Path
 from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
+from typing import Annotated
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import get_db
@@ -10,31 +11,22 @@ from app.models.users import Users
 
 from app.schemas.orders import (
     OrderCreate,
-    CheckoutDetail, CheckoutResult,
+    CheckoutDetail, CheckoutResult, OrderDetail, LegacySalesView, OrderQueryPage, CheckoutSummary, SpecialCancelResult,
     CancellationCreate, CancellationReview, CancellationRead,
-    SellerOrderRead,
-    SellerOrderListResponse,
     OrderUpdateStatus,
-    OrderRead,
-    OrderListResponse,
     OrderMessageResponse
 )
 
 from app.services.order_service import (
-    get_authorized_order,
-    request_cancellation, get_cancellations, review_cancellation,
-    get_admin_orders_service,
-    get_seller_orders_service,
-    get_customer_orders_service,
+    request_cancellation, get_cancellations, review_cancellation, special_cancel,
     create_order_service,
     get_checkout_result,
     update_order_status_service,
     delete_order_service
 )
 
-from app.crud.orders import get_order
 from app.core.rate_limit import limiter
-from app.services.audit_log_service import record_sensitive_read
+from app.services.order_query_service import query_orders, query_detail, validate_query
 
 router = APIRouter()
 
@@ -47,10 +39,6 @@ async def checkout_user(request: Request, access_token: str | None = Cookie(defa
         from app.services.order_service import checkout_error, _checkout_rollback
         await _checkout_rollback(db)
         raise checkout_error(503, 'CHECKOUT_RESULT_UNKNOWN', '目前無法確認結帳結果或身分，請稍後再試') from None
-
-# 序列化工具：把 ORM 轉成 Pydantic
-def serialize_order(order):
-    return OrderRead.model_validate(order)
 
 # CREATE ORDER
 @router.post("/", response_model=CheckoutDetail, status_code=201)
@@ -81,71 +69,47 @@ async def read_checkout_result(request: Request, checkout_key: UUID,
         raise HTTPException(status_code=422, detail='Unexpected query or request body')
     return await get_checkout_result(db, request, current_user, checkout_key)
 
-# 買家獲取訂單 (指定 User ID)
-@router.get("/user/{user_id}", response_model=OrderListResponse)
+# 依角色分開驗證買家、Seller 與 Admin 的查詢。
+@router.get("/user/{user_id}", response_model=OrderQueryPage)
 @limiter.limit("30/minute")
-async def read_user_orders(
-    request: Request,
-    user_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: Users = Depends(get_current_user_from_cookie)
-):
-    orders = await get_customer_orders_service(db, user_id, current_user)
-    if current_user.role_id == 1 and user_id != current_user.user_id:
-        await record_sensitive_read(db, request, current_user, "USER_ORDERS", user_id, {"result_count":len(orders)})
-    return {
-        "items": [serialize_order(order) for order in orders],
-        "total": len(orders)
-    }
+async def read_user_orders(request: Request, user_id: int = Path(gt=0),
+    page: int = Query(1, ge=1), limit: int = Query(25, ge=1, le=100),
+    db: AsyncSession = Depends(get_db), current_user: Users = Depends(get_current_user_from_cookie)):
+    await validate_query(request, {'page', 'limit'})
+    return await query_orders(db, request, current_user, 'buyer', page, limit, user_id)
 
-# 賣家獲取訂單
-@router.get("/seller", response_model=SellerOrderListResponse)
+
+@router.get("/seller", response_model=OrderQueryPage)
 @limiter.limit("30/minute")
-async def read_seller_orders(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    current_user: Users = Depends(get_current_user_from_cookie)
-):
-    orders = await get_seller_orders_service(db, current_user)
-    return {"items": orders, "total": len(orders)}
+async def read_seller_orders(request: Request, page: int = Query(1, ge=1),
+    limit: int = Query(25, ge=1, le=100), db: AsyncSession = Depends(get_db),
+    current_user: Users = Depends(get_current_user_from_cookie)):
+    await validate_query(request, {'page', 'limit'})
+    return await query_orders(db, request, current_user, 'sales', page, limit)
 
-# 管理員獲取全部訂單
-@router.get("/all", response_model=OrderListResponse)
+
+@router.get("/all", response_model=OrderQueryPage)
 @limiter.limit("30/minute")
-async def read_all_orders(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    current_user: Users = Depends(get_current_user_from_cookie)
-):
-    orders = await get_admin_orders_service(db, current_user)
-    await record_sensitive_read(db, request, current_user, "ORDER", metadata={"result_count":len(orders)})
-    return {
-        "items": [serialize_order(order) for order in orders],
-        "total": len(orders)
-    }
+async def read_all_orders(request: Request, page: int = Query(1, ge=1),
+    limit: int = Query(25, ge=1, le=100), db: AsyncSession = Depends(get_db),
+    current_user: Users = Depends(get_current_user_from_cookie)):
+    await validate_query(request, {'page', 'limit'})
+    return await query_orders(db, request, current_user, 'admin', page, limit)
 
-# 獲取單個訂單
-@router.get("/{order_id}", response_model=OrderRead | SellerOrderRead)
+
+@router.get("/{order_id}", response_model=OrderDetail | LegacySalesView)
 @limiter.limit("30/minute")
-async def read_order(
-    request: Request,
-    order_id: int,
-    sales: bool = False,
-    db: AsyncSession = Depends(get_db),
-    current_user: Users = Depends(get_current_user_from_cookie)
-):
-    order = await get_authorized_order(db, order_id, current_user, sales)
-    if current_user.role_id == 1:
-        await record_sensitive_read(db, request, current_user, "ORDER", order_id)
-    return order
+async def read_order(request: Request, order_id: int = Path(gt=0), sales: bool = False,
+    db: AsyncSession = Depends(get_db), current_user: Users = Depends(get_current_user_from_cookie)):
+    await validate_query(request, {'sales'})
+    return await query_detail(db, request, current_user, order_id, sales)
 
-# 更新
-@router.patch("/{order_id}/status", response_model=OrderRead | SellerOrderRead)
+@router.patch("/{order_id}/status", response_model=CheckoutSummary)
 @limiter.limit("20/minute")
 async def update_status(
     request: Request,
     background_tasks: BackgroundTasks,
-    order_id: int,
+    order_id: Annotated[int, Path(gt=0)],
     status_update: OrderUpdateStatus,
     db: AsyncSession = Depends(get_db),
     current_user: Users = Depends(get_current_user_from_cookie)
@@ -170,9 +134,9 @@ async def delete_order(
     )
 
 
-@router.post("/{order_id}/cancellation-requests", response_model=CancellationRead)
+@router.post("/{order_id}/cancellation-requests", response_model=CancellationRead, status_code=201)
 @limiter.limit("10/minute")
-async def create_cancellation(request: Request, order_id: int, data: CancellationCreate,
+async def create_cancellation(request: Request, order_id: Annotated[int, Path(gt=0)], data: CancellationCreate,
                               db: AsyncSession = Depends(get_db),
                               current_user: Users = Depends(get_current_user_from_cookie)):
     return await request_cancellation(db, request, current_user, order_id, data)
@@ -180,17 +144,23 @@ async def create_cancellation(request: Request, order_id: int, data: Cancellatio
 
 @router.get("/{order_id}/cancellation-requests", response_model=list[CancellationRead])
 @limiter.limit("30/minute")
-async def read_cancellations(request: Request, order_id: int, db: AsyncSession = Depends(get_db),
+async def read_cancellations(request: Request, order_id: Annotated[int, Path(gt=0)], db: AsyncSession = Depends(get_db),
                              current_user: Users = Depends(get_current_user_from_cookie)):
-    rows = await get_cancellations(db, current_user, order_id)
-    if current_user.role_id == 1:
-        await record_sensitive_read(db, request, current_user, "ORDER_CANCELLATION", order_id, {"result_count":len(rows)})
-    return rows
+    await validate_query(request, set())
+    return await get_cancellations(db, request, current_user, order_id)
 
 
 @router.patch("/cancellation-requests/{cancellation_id}", response_model=CancellationRead)
 @limiter.limit("20/minute")
-async def review_cancellation_api(request: Request, cancellation_id: int, data: CancellationReview,
+async def review_cancellation_api(request: Request, cancellation_id: Annotated[int, Path(gt=0)], data: CancellationReview,
                                   db: AsyncSession = Depends(get_db),
                                   current_user: Users = Depends(get_current_user_from_cookie)):
     return await review_cancellation(db, request, current_user, cancellation_id, data)
+
+
+@router.post('/{order_id}/special-cancel', response_model=SpecialCancelResult)
+@limiter.limit('10/minute')
+async def special_cancel_api(request: Request, data: CancellationCreate, order_id: int = Path(gt=0),
+                             db: AsyncSession = Depends(get_db),
+                             current_user: Users = Depends(get_current_user_from_cookie)):
+    return await special_cancel(db, request, current_user, order_id, data)

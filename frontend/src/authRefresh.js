@@ -28,7 +28,7 @@ export function installAuthRefresh(api, refresh, onExpired, getEpoch = () => 0) 
     await pending.promise;
     if (config._authEpoch !== getEpoch()) throw error;
     // The caller must recover checkout using its key; never resubmit automatically.
-    if (path === '/orders' && config.method?.toLowerCase() === 'post') throw error;
+    if (config.noAutoReplay || (path === '/orders' && config.method?.toLowerCase() === 'post')) throw error;
     return api(config);
   });
 }

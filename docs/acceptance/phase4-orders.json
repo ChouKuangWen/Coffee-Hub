@@ -1,0 +1,103 @@
+{
+  "phase": "Phase 4 order lifecycle acceptance",
+  "date": "2026-12-21",
+  "base_commit": "1ca951387edd9e473654bee4aa9ffb5e69e31947",
+  "tested_branch": "feature/coffeehub-implementation-phase4",
+  "scope": [
+    "Batch 1 role-scoped order and item queries, historical DTOs and recipient privacy; API-21, API-22 and API-27",
+    "Batch 2 cancellation requests and reviews, trusted stock RETURN, admin special cancellation and simulated fulfillment; API-23 to API-26",
+    "Batch 3 buyer, Seller and Admin Vue order management, identity isolation and uncertain-outcome recovery"
+  ],
+  "environment": {
+    "docker": "28.3.2",
+    "mysql": "8.0.46",
+    "nginx": "1.25.5",
+    "chrome": "159.0.8154.108",
+    "isolation": "Dedicated Compose project, new MySQL volume, separate Local image directory, fictional data and test-only keys; loopback HTTPS with Secure HttpOnly Cookies and CSRF retained. Simulated checkout enabled only in the controlled test environment."
+  },
+  "results": {
+    "windows_backend_unit": {
+      "pass": 370,
+      "skipped": 5,
+      "fail": 0
+    },
+    "mysql_integration": {
+      "pass": 21,
+      "skipped": 0,
+      "fail": 0
+    },
+    "frontend_tests": {
+      "pass": 185,
+      "skipped": 0,
+      "fail": 0
+    },
+    "chrome_https_checks": {
+      "pass": 59,
+      "fail": 0
+    },
+    "final_build_chrome_reverification": {
+      "pass": 8,
+      "fail": 0,
+      "counting": "Existing lifecycle cases rerun on the final build; not added to the 59 Chrome acceptance checks."
+    },
+    "persistence_and_structure_checks": {
+      "pass": 15,
+      "fail": 0
+    },
+    "frontend_build": "PASS",
+    "compose_config": "PASS",
+    "nginx_config": "PASS",
+    "git_diff_check": "PASS",
+    "final_failures": 0
+  },
+  "skip_explanation": "Five backend cases remain SKIPPED: one missing legacy JWT compatibility fixture and four Linux-specific filesystem cases on Windows. They are not PASS.",
+  "validated": [
+    "Customer, Seller and Admin browser workflows and role-scoped order access; Seller buyer and sales modes remain separate.",
+    "Cancellation requests create pending history without changing order status or returning stock; pending prevents shipping.",
+    "Opposite-party approval atomically commits cancellation, stock restoration, corresponding RETURN, terminal timestamps and required Audit. A given OrderItem has at most one RETURN.",
+    "Rejection requires a nonblank review_note and preserves the original reason, order and stock. Repeated decisions cannot overwrite an existing result or double-return stock.",
+    "Admin special cancellation closes an existing pending request as closed_by_admin without fabricating a request; Admin cannot use general review. Seller shipping and Admin completion follow the approved state transitions.",
+    "Real MySQL races cover general versus special cancellation, cancellation versus shipping and concurrent stock updates. Actual InnoDB deadlock 1213 and lock timeout 1205 produce safe rollback outcomes.",
+    "RETURN FK/UNIQUE errors, required Audit INSERT/flush/Commit failures and midway faults leave no partial cancellation or stock restoration. These checks are included in the 21 MySQL integration tests, not counted again.",
+    "Legacy mixed orders expose only the Seller's trusted historical lines and seller_total; no whole-order total or recipient. Missing trusted DEDUCT or evidence_ref safely rejects stock returns without inventing historical evidence or changing original transaction values.",
+    "A controlled real MySQL Audit INSERT failure returns 503 and clears protected browser detail without falsely committing a successful read Audit. Transport-injected 503 checks are separately identified in the source evidence.",
+    "Lost responses after actual Commit trigger identity verification and order/history readback without automatic POST/PATCH replay. Verification failure clears personal data while retaining only a generic in-memory uncertainty warning.",
+    "Late order and cancellation-history responses cannot populate another account or Seller view. Detailed order and recipient data are not persisted in browser storage.",
+    "Phase 3 checkout_key and API-31 recovery remain correct after response loss, identity lookup failure and Refresh 503/Timeout; scoped UUID recovery does not automatically resubmit checkout, and confirmed logout removes it.",
+    "Migration 008 covers fresh schema, Phase 3 upgrade, preserved history, generated pending column, UNIQUE/FK/index/default compatibility, interruption and rerun, and safe rejection of incompatible structures. No historical deduction or cancellation evidence is fabricated. Migration 006/007 compatibility is retained.",
+    "Actual application-container recreation preserves Orders, OrderItems, cancellation history, RETURN/DEDUCT, stock, cart, products and ImageAsset. Original orders remain queryable and Local image bytes remain available through Nginx. No MySQL volume is deleted."
+  ],
+  "final_fixes": [
+    "Watch individual primitive route/identity sources so replacement of an otherwise unchanged auth object cannot recursively restart order recovery.",
+    "Retain only a generic uncertainty boolean in the existing in-memory auth store across transient identity clearing and page remount. Clear it on definitive logout, new identity or successful order readback; no account ID, order ID, recipient or payload is retained by this warning."
+  ],
+  "bfcache_scope": "Chrome confirmed an actual retained-document pageshow.persisted restoration. CDP could not pause that restored document's identity request to prove the second-departure timing, so complete BFCache timing remains NOT RUN; component tests are not a substitute.",
+  "not_run": [
+    "Complete BFCache timing when leaving again during restoration",
+    "Android Chrome",
+    "iPhone Safari",
+    "Real GCS",
+    "Production deployment",
+    "Physical network-equipment failure"
+  ],
+  "evidence": {
+    "source": "Existing isolated Phase 4 TEMP acceptance summary, source manifest, JUnit, frontend TAP and browser/persistence result files; read and verified before commit. No local private path is recorded here.",
+    "files": [
+      "acceptance-summary.json",
+      "source-manifest-final.json",
+      "phase4-final-unit.xml",
+      "phase4-final-mysql.xml",
+      "frontend-final.tap",
+      "browser-results.json",
+      "fault-results.json",
+      "recovery-results.json",
+      "bfcache-results.json",
+      "final-smoke-results.json",
+      "persistence-results.json"
+    ],
+    "source_summary_sha256": "04466c3fdefbba30934b70ca7251dec3314da947e85aa2f51688f4c4d9f93275",
+    "accepted_source_manifest_sha256": "7f4e019067d92bb92d1b6c3b7a76786c50902ae64cde02616e95d7d47176e9dd",
+    "source_manifest_scope": "27 Phase 4 code/schema/test files verified byte-for-byte against the accepted manifest. This summary is additional documentation. Raw scripts, browser profiles, credentials, recipient payloads, database contents, images and volumes are not committed."
+  },
+  "conclusion": "Ready for a Phase 4 code commit within the executed acceptance scope. Listed SKIPPED and NOT RUN limitations remain unaccepted; this does not certify production deployment, complete BFCache timing or all devices. No Phase 5 implementation."
+}

@@ -332,194 +332,313 @@ def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# Lifecycle writes use current reads, never the query service's list snapshot.
+from app.services.order_query_service import lock_actor, lines, pending, trusted_single, summary
+from app.schemas.orders import OrderStatus, SpecialCancelResult
+from functools import wraps
+import logging
+from sqlalchemy.exc import DBAPIError
+
+UNSHIPPED = (OrderStatus.PENDING.value, OrderStatus.PAID.value, OrderStatus.PENDING_SHIPMENT.value)
+
+
+def lifecycle_error(status, code):
+    messages = {
+        'ROLE_FORBIDDEN': '目前角色無權執行此操作',
+        'RESOURCE_NOT_FOUND': '資料不存在或無法存取',
+        'INVALID_INPUT': '不接受未定義的輸入參數',
+        'ORDER_STATE_CONFLICT': '目前訂單狀態不允許此操作',
+        'CANCELLATION_PENDING': '訂單已有待審取消申請',
+        'SELF_REVIEW_FORBIDDEN': '申請人不能審核自己的取消申請',
+        'REVIEW_CONFLICT': '取消申請已被處理，請重新查詢',
+        'STOCK_EVIDENCE_REQUIRED': '無法確認安全退庫存所需的扣減證據',
+        'LEGACY_ORDER_RESTRICTED': '此舊訂單不適用一般取消流程',
+        'TRANSACTION_RETRY': '本次交易已 Rollback，請重新確認訂單後再操作',
+        'AUDIT_UNAVAILABLE': '無法可靠保存必要紀錄，請稍後再試',
+    }
+    exc = HTTPException(status_code=status, detail=messages[code])
+    exc.lifecycle_code = code
+    return exc
+
+
+async def _lifecycle_diagnostic(db, request, user_id, order_id):
+    # Independent transaction after rollback; never retain arbitrary exceptions/payloads.
+    try:
+        factory = async_sessionmaker(db.bind, expire_on_commit=False)
+        async with factory() as diagnostic:
+            await record_required_action(diagnostic, request, user_id=user_id, category='ORDER',
+                target_type='ORDER', action='LIFECYCLE_FAILED', target_id=order_id, status='FAIL')
+            await diagnostic.commit()
+    except Exception:
+        logging.getLogger(__name__).error('ORDER_LIFECYCLE_DIAGNOSTIC_UNAVAILABLE request_id=%s',
+            getattr(request.state, 'request_id', None))
+
+
+async def _rollback_lifecycle(db, request):
+    rolled_back = await _checkout_rollback(db)
+    if not rolled_back:
+        # Invalidation is best-effort. Do not silently label cleanup confirmed
+        # when the connection failed during rollback or invalidation.
+        logging.getLogger(__name__).error('ORDER_LIFECYCLE_ROLLBACK_UNCONFIRMED request_id=%s',
+            getattr(request.state, 'request_id', None))
+    return rolled_back
+
+
+def lifecycle_transaction(operation):
+    @wraps(operation)
+    async def wrapped(db, request, current_user, resource_id, *args):
+        user_id = current_user.user_id
+        try:
+            _require_simulation()
+            if request.query_params:
+                raise lifecycle_error(422, 'INVALID_INPUT')
+            return await operation(db, request, current_user, resource_id, *args)
+        except HTTPException as exc:
+            rolled_back = await _rollback_lifecycle(db, request)
+            if (not rolled_back or exc.status_code >= 500
+                    or getattr(exc, 'lifecycle_code', None) == 'STOCK_EVIDENCE_REQUIRED'):
+                await _lifecycle_diagnostic(db, request, user_id, getattr(request.state, 'lifecycle_order_id', None))
+            if not rolled_back:
+                raise lifecycle_error(503, 'AUDIT_UNAVAILABLE') from None
+            raise
+        except Exception as exc:
+            rolled_back = await _rollback_lifecycle(db, request)
+            await _lifecycle_diagnostic(db, request, user_id, getattr(request.state, 'lifecycle_order_id', None))
+            if isinstance(exc, DBAPIError) and rolled_back and (getattr(exc.orig,'args',()) or (None,))[0] in (1205,1213):
+                raise lifecycle_error(503, 'TRANSACTION_RETRY') from None
+            raise lifecycle_error(503, 'AUDIT_UNAVAILABLE') from None
+    return wrapped
+
+
 async def _lock_lifecycle(db, request, current_user, order_id, roles):
-    # 與前三批一致：先鎖操作者，再鎖訂單；商品依 ID 固定順序鎖定。
-    actor = (await db.execute(select(Users).where(Users.user_id == current_user.user_id)
+    actor = await lock_actor(db, request, current_user)
+    if actor.role_id not in roles:
+        raise lifecycle_error(403, 'ROLE_FORBIDDEN')
+    order = (await db.execute(select(Orders).options(lazyload('*')).where(Orders.order_id == order_id)
         .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-    if (not actor or not actor.is_active or actor.role_id not in roles
-            or actor.token_version != request.state.auth_version):
-        raise HTTPException(status_code=403, detail="目前帳號無權執行此操作")
-    order = (await db.execute(select(Orders).where(Orders.order_id == order_id)
-        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(status_code=404, detail="訂單不存在")
+    if order is None:
+        raise lifecycle_error(404, 'RESOURCE_NOT_FOUND')
+    request.state.lifecycle_order_id = order.order_id
     return actor, order
 
 
-async def _lock_order_items(db, order_id):
-    return (await db.execute(select(OrderItems).options(lazyload("*"))
-        .where(OrderItems.order_id == order_id).order_by(OrderItems.order_item_id)
+def _party(actor, order, items):
+    return actor.role_id in (2, 3) and (actor.user_id == order.user_id or
+        (actor.role_id == 2 and trusted_single(order, items) and actor.user_id == order.seller_id))
+
+
+def _unshipped(order, items):
+    if order.status not in UNSHIPPED or order.stock_returned_at is not None or any(i.shipped_at for i in items):
+        raise lifecycle_error(409, 'ORDER_STATE_CONFLICT')
+
+
+def _single(order, items):
+    if not trusted_single(order, items):
+        raise lifecycle_error(409, 'LEGACY_ORDER_RESTRICTED')
+
+
+async def _audit_order(db, request, actor, order, action, before, after, reason=None):
+    await record_required_action(db, request, user_id=actor.user_id, category='ORDER',
+        target_type='ORDER', action=action, target_id=order.order_id,
+        before_data=before, after_data=after, reason=reason)
+
+
+async def return_order_stock(db, actor, order, items):
+    """Caller holds Order/application/items locks. No commit, no historical inference."""
+    _unshipped(order, items)
+    if not items or any(not i.product_id or not i.seller_id or not 0 < i.quantity <= 2147483647 for i in items):
+        raise lifecycle_error(409, 'STOCK_EVIDENCE_REQUIRED')
+    movements = (await db.execute(select(StockMovement).where(StockMovement.order_id == order.order_id)
+        .order_by(StockMovement.movement_id).with_for_update()
+        .execution_options(populate_existing=True))).scalars().all()
+    deducts = {m.order_item_id: m for m in movements if m.kind == 'DEDUCT'}
+    if (any(m.kind != 'DEDUCT' for m in movements) or len(deducts) != len(items)
+            or len(movements) != len(items) or any(i.order_item_id not in deducts or
+                deducts[i.order_item_id].product_id != i.product_id or
+                deducts[i.order_item_id].quantity != i.quantity for i in items)):
+        raise lifecycle_error(409, 'STOCK_EVIDENCE_REQUIRED')
+    legacy = not (trusted_single(order, items) and order.checkout_fingerprint_version and order.buyer_username)
+    if legacy and any(not m.evidence_ref or not m.evidence_ref.strip() for m in deducts.values()):
+        # Legacy reconciliation is a separately approved process. A ledger row
+        # alone must not erase its required approval/evidence trace.
+        raise lifecycle_error(409, 'STOCK_EVIDENCE_REQUIRED')
+    quantities = {}
+    for item in items:
+        quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+    products = (await db.execute(select(Products).options(lazyload('*'))
+        .where(Products.product_id.in_(quantities)).order_by(Products.product_id)
         .with_for_update().execution_options(populate_existing=True))).scalars().all()
+    by_id = {p.product_id: p for p in products}
+    if (len(products) != len(quantities) or any(by_id[i.product_id].owner_id != i.seller_id for i in items)
+            or any(p.stock < 0 or p.stock + quantities[p.product_id] > 2147483647 for p in products)):
+        raise lifecycle_error(409, 'STOCK_EVIDENCE_REQUIRED')
+    at = _now()
+    for product in products:
+        product.stock += quantities[product.product_id]
+    for item in items:
+        db.add(StockMovement(order_id=order.order_id, order_item_id=item.order_item_id,
+            product_id=item.product_id, kind='RETURN', quantity=item.quantity,
+            actor_id=actor.user_id, created_at=at,
+            evidence_ref=deducts[item.order_item_id].evidence_ref if legacy else None))
+    order.status = OrderStatus.CANCELLED.value
+    order.stock_returned_at = order.terminal_at = order.status_updated_at = at
+    await db.flush()
 
 
-async def _audit_order(db, request, actor, order, action, before, after):
-    await record_required_action(db, request, user_id=actor.user_id, category="ORDER",
-        target_type="ORDER", action=action, target_id=order.order_id,
-        before_data=before, after_data=after)
-
-
+@lifecycle_transaction
 async def request_cancellation(db, request, current_user, order_id, data):
-    _require_simulation()
+    actor, order = await _lock_lifecycle(db, request, current_user, order_id, (2, 3))
+    application = await pending(db, order_id)
+    items = await lines(db, order_id)
+    if not _party(actor, order, items) and not (
+            actor.role_id == 2 and any(i.seller_id == actor.user_id for i in items)):
+        raise lifecycle_error(403, 'ROLE_FORBIDDEN')
+    _single(order, items)
+    _unshipped(order, items)
+    if application is not None:
+        raise lifecycle_error(409, 'CANCELLATION_PENDING')
+    application = OrderCancellation(order_id=order_id, requested_by=actor.user_id,
+        reason=data.reason, status='pending', created_at=_now())
+    db.add(application)
+    await db.flush()
+    await _audit_order(db, request, actor, order, 'CANCELLATION_REQUEST',
+        {'status': order.status}, {'status': order.status, 'cancellation_id': application.cancellation_id})
+    result = CancellationRead.model_validate(application)
+    await db.commit()
+    return result
+
+
+async def get_cancellations(db, request, current_user, order_id):
     try:
-        actor, order = await _lock_lifecycle(db, request, current_user, order_id, (2, 3))
-        if order.user_id != actor.user_id:
-            raise HTTPException(status_code=403, detail="只能申請取消本人訂單")
-        if order.status not in ("待付款", "已付款", "待出貨"):
-            raise HTTPException(status_code=409, detail="目前狀態不允許一般取消申請")
-        items = await _lock_order_items(db, order_id)
-        if any(item.shipped_at is not None for item in items):
-            raise HTTPException(status_code=409, detail="已有品項出貨，不允許一般整單取消")
-        pending = (await db.execute(select(OrderCancellation).where(
-            OrderCancellation.order_id == order_id, OrderCancellation.status == "pending")
-            .with_for_update())).scalar_one_or_none()
-        if pending:
-            if pending.reason != data.reason:
-                raise HTTPException(status_code=409, detail="已有待審取消申請")
-            result = CancellationRead.model_validate(pending)
+        actor, order = await _lock_lifecycle(db, request, current_user, order_id, (1, 2, 3))
+        applications = (await db.execute(select(OrderCancellation).where(OrderCancellation.order_id == order_id)
+            .order_by(OrderCancellation.cancellation_id.desc()).with_for_update()
+            .execution_options(populate_existing=True))).scalars().all()
+        items = await lines(db, order_id)
+        if actor.role_id != 1 and not _party(actor, order, items):
+            raise lifecycle_error(403, 'ROLE_FORBIDDEN')
+        result = [CancellationRead.model_validate(row) for row in applications]
+        if actor.role_id == 1:
+            await record_required_action(db, request, user_id=actor.user_id, category='SENSITIVE_READ',
+                target_type='ORDER_CANCELLATION', target_id=order_id, action='READ',
+                after_data={'result_count': len(result)})
             await db.commit()
-            return result
-        cancellation = OrderCancellation(order_id=order_id, requested_by=actor.user_id, reason=data.reason)
-        db.add(cancellation)
-        await db.flush()
-        await _audit_order(db, request, actor, order, "CANCELLATION_REQUEST",
-            {"status": order.status}, {"status": order.status, "cancellation_id": cancellation.cancellation_id})
-        await db.refresh(cancellation)
-        result = CancellationRead.model_validate(cancellation)
-        await db.commit()
+        else:
+            await db.rollback()
         return result
     except HTTPException:
-        await db.rollback()
+        if not await _rollback_lifecycle(db, request):
+            raise lifecycle_error(503, 'AUDIT_UNAVAILABLE') from None
         raise
     except Exception:
-        await db.rollback()
-        raise HTTPException(status_code=500, detail="取消申請或必要審計失敗，未完成操作")
+        await _rollback_lifecycle(db, request)
+        raise lifecycle_error(503, 'AUDIT_UNAVAILABLE') from None
 
 
-async def get_cancellations(db, current_user, order_id):
-    order = (await db.execute(select(Orders).where(Orders.order_id == order_id))).scalar_one_or_none()
-    if not order:
-        raise HTTPException(status_code=404, detail="訂單不存在")
-    if current_user.role_id != 1 and order.user_id != current_user.user_id:
-        raise HTTPException(status_code=403, detail="無權查看取消申請")
-    return (await db.execute(select(OrderCancellation).where(OrderCancellation.order_id == order_id)
-        .order_by(OrderCancellation.cancellation_id.desc()))).scalars().all()
-
-
+@lifecycle_transaction
 async def review_cancellation(db, request, current_user, cancellation_id, data):
-    _require_simulation()
-    if current_user.role_id != 1:
-        raise HTTPException(status_code=403, detail="僅 Admin 可以審核取消申請")
-    try:
-        order_id = (await db.execute(select(OrderCancellation.order_id).where(
-            OrderCancellation.cancellation_id == cancellation_id))).scalar_one_or_none()
-        if order_id is None:
-            raise HTTPException(status_code=404, detail="取消申請不存在")
-        actor, order = await _lock_lifecycle(db, request, current_user, order_id, (1,))
-        cancellation = (await db.execute(select(OrderCancellation).where(
-            OrderCancellation.cancellation_id == cancellation_id).with_for_update()
-            .execution_options(populate_existing=True))).scalar_one()
-        if cancellation.status != "pending":
-            if cancellation.status != data.decision or cancellation.review_note != data.review_note:
-                raise HTTPException(status_code=409, detail="已完成審核，不可變更決定")
-            result = CancellationRead.model_validate(cancellation)
-            await db.commit()
-            return result
-        before = {"status": order.status, "stock_returned": order.stock_returned_at is not None,
-                  "cancellation_status": cancellation.status}
-        returned = []
-        if data.decision == "approved":
-            if order.status not in ("待付款", "已付款", "待出貨"):
-                raise HTTPException(status_code=409, detail="已出貨或目前狀態不允許取消")
-            if not order.stock_deducted or order.stock_returned_at is not None:
-                raise HTTPException(status_code=409, detail="缺少可信扣庫存證據，或已退還庫存")
-            items = await _lock_order_items(db, order_id)
-            if any(item.shipped_at is not None for item in items):
-                raise HTTPException(status_code=409, detail="已有品項出貨，不允許核准整單取消")
-            if not items or any(item.product_id is None or item.quantity <= 0 for item in items):
-                raise HTTPException(status_code=409, detail="歷史商品資料不足，無法安全退庫存")
-            quantities = {}
-            for item in items:
-                quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
-            products = (await db.execute(select(Products).options(lazyload(Products.owner))
-                .where(Products.product_id.in_(quantities)).order_by(Products.product_id)
-                .with_for_update().execution_options(populate_existing=True))).scalars().all()
-            if len(products) != len(quantities) or any(
-                    p.stock < 0 or p.stock + quantities[p.product_id] > 2147483647 for p in products):
-                raise HTTPException(status_code=409, detail="商品不存在或退庫存超出可儲存範圍")
-            for product in products:
-                product.stock += quantities[product.product_id]
-                returned.append({"product_id": product.product_id, "quantity": quantities[product.product_id]})
-            order.status = "已取消"
-            order.status_updated_at = _now()
-            order.stock_returned_at = _now()
-        cancellation.status = data.decision
-        cancellation.reviewed_by = actor.user_id
-        cancellation.reviewed_at = _now()
-        cancellation.review_note = data.review_note
-        await _audit_order(db, request, actor, order, "CANCELLATION_REVIEW", before,
-            {"status": order.status, "cancellation_id": cancellation_id,
-             "decision": data.decision, "returned": returned})
-        result = CancellationRead.model_validate(cancellation)
-        await db.commit()
+    # Prelookup is only a hint. Current application and ownership are checked under locks.
+    order_id = (await db.execute(select(OrderCancellation.order_id).where(
+        OrderCancellation.cancellation_id == cancellation_id))).scalar_one_or_none()
+    if order_id is None:
+        raise lifecycle_error(404, 'RESOURCE_NOT_FOUND')
+    actor, order = await _lock_lifecycle(db, request, current_user, order_id, (2, 3))
+    application = (await db.execute(select(OrderCancellation).where(
+        OrderCancellation.cancellation_id == cancellation_id).with_for_update()
+        .execution_options(populate_existing=True))).scalar_one_or_none()
+    items = await lines(db, order_id)
+    if application is None or application.order_id != order.order_id:
+        raise lifecycle_error(409, 'REVIEW_CONFLICT')
+    if not _party(actor, order, items):
+        raise lifecycle_error(403, 'ROLE_FORBIDDEN')
+    if application.requested_by == actor.user_id:
+        raise lifecycle_error(403, 'SELF_REVIEW_FORBIDDEN')
+    counterpart = order.seller_id if actor.user_id == order.user_id else order.user_id
+    if application.requested_by != counterpart:
+        raise lifecycle_error(403, 'ROLE_FORBIDDEN')
+    _single(order, items)
+    if application.status != 'pending':
+        if (application.status != data.decision or application.reviewed_by != actor.user_id
+                or application.review_note != data.review_note):
+            raise lifecycle_error(409, 'REVIEW_CONFLICT')
+        result = CancellationRead.model_validate(application)
+        await db.rollback()
         return result
-    except HTTPException:
-        await db.rollback()
-        raise
-    except Exception:
-        await db.rollback()
-        raise HTTPException(status_code=500, detail="取消審核、退庫存或必要審計失敗，所有異動已回滾")
+    _unshipped(order, items)
+    before = {'status': order.status, 'cancellation_status': application.status}
+    if data.decision == 'approved':
+        await return_order_stock(db, actor, order, items)
+    application.status = data.decision
+    application.reviewed_by, application.reviewed_at = actor.user_id, _now()
+    application.review_note = data.review_note
+    await _audit_order(db, request, actor, order, 'CANCELLATION_REVIEW', before,
+        {'status': order.status, 'cancellation_id': cancellation_id, 'decision': data.decision,
+         'stock_returned': order.stock_returned_at is not None,
+         'returned': [{'order_item_id': i.order_item_id, 'product_id': i.product_id, 'quantity': i.quantity}
+                      for i in items] if data.decision == 'approved' else []})
+    result = CancellationRead.model_validate(application)
+    await db.commit()
+    return result
+
+
+@lifecycle_transaction
+async def special_cancel(db, request, current_user, order_id, data):
+    actor, order = await _lock_lifecycle(db, request, current_user, order_id, (1,))
+    application = await pending(db, order_id)
+    items = await lines(db, order_id)
+    before = {'status': order.status, 'stock_returned': order.stock_returned_at is not None}
+    await return_order_stock(db, actor, order, items)
+    if application is not None:
+        application.status = 'closed_by_admin'
+        application.closed_by, application.closed_at = actor.user_id, _now()
+        application.closure_reason = data.reason
+    await _audit_order(db, request, actor, order, 'SPECIAL_CANCEL', before,
+        {'status': order.status, 'stock_returned': True,
+         'cancellation_id': application.cancellation_id if application else None,
+         'cancellation_status': application.status if application else None,
+         'returned': [{'order_item_id': i.order_item_id, 'product_id': i.product_id, 'quantity': i.quantity}
+                      for i in items]}, reason=data.reason)
+    result = SpecialCancelResult(order=summary(order, items, None, actor),
+        cancellation=CancellationRead.model_validate(application) if application else None)
+    await db.commit()
+    return result
 
 
 async def update_order_status_service(db, request, background_tasks, current_user, order_id, status_update):
-    _require_simulation()
-    try:
-        actor, order = await _lock_lifecycle(db, request, current_user, order_id, (1, 2))
-        target = status_update.status.value
-        items = await _lock_order_items(db, order_id)
-        if not order.stock_deducted or order.stock_returned_at is not None:
-            raise HTTPException(status_code=409, detail="非可驗證的有效模擬訂單")
-        if actor.role_id == 2:
-            owned = [item for item in items if item.seller_id == actor.user_id]
-            if not owned:
-                raise HTTPException(status_code=403, detail="不能操作其他 Seller 的出貨品項")
-            if target != "已出貨":
-                raise HTTPException(status_code=403, detail="Seller 僅可標記本人品項已出貨")
-            if order.status not in ("待出貨", "已出貨") or any(item.seller_id is None for item in items):
-                raise HTTPException(status_code=409, detail="目前狀態或歷史快照不允許出貨")
-            changed = [item for item in owned if item.shipped_at is None]
-            if changed:
-                if order.status != "待出貨":
-                    raise HTTPException(status_code=409, detail="訂單與品項出貨狀態不一致")
-                before = order.status
-                for item in changed:
-                    item.shipped_at = _now()
-                if all(item.shipped_at is not None for item in items):
-                    order.status = "已出貨"
-                    order.status_updated_at = _now()
-                await _audit_order(db, request, actor, order, "SHIP_ITEMS",
-                    {"status": before, "items": [{"order_item_id": item.order_item_id, "shipped_at": None} for item in changed]},
-                    {"status": order.status, "items": [{"order_item_id": item.order_item_id, "shipped_at": item.shipped_at.isoformat()} for item in changed]})
-        else:
-            if target != "已完成":
-                raise HTTPException(status_code=409, detail="Admin 僅可將已出貨改為已完成；取消請走審核")
-            if order.status != "已完成":
-                if order.status != "已出貨" or not items or any(item.shipped_at is None for item in items):
-                    raise HTTPException(status_code=409, detail="全部品項已出貨後才能完成")
-                before = order.status
-                order.status = target
-                order.status_updated_at = _now()
-                await _audit_order(db, request, actor, order, "STATUS_CHANGE", {"status": before}, {"status": target})
-        result = (OrderRead.model_validate(order) if actor.role_id == 1
-                  else seller_order_view(order, actor.user_id, items))
-        await db.commit()
-        return result
-    except HTTPException:
-        await db.rollback()
-        raise
-    except Exception:
-        await db.rollback()
-        raise HTTPException(status_code=500, detail="訂單狀態或必要審計失敗，未完成操作")
+    return await _change_status(db, request, current_user, order_id, status_update)
+
+
+@lifecycle_transaction
+async def _change_status(db, request, current_user, order_id, data):
+    actor, order = await _lock_lifecycle(db, request, current_user, order_id, (1, 2))
+    application = await pending(db, order_id)
+    items = await lines(db, order_id)
+    target = data.status.value
+    if actor.role_id == 2:
+        if target != OrderStatus.SHIPPED.value or not trusted_single(order, items) or order.seller_id != actor.user_id:
+            raise lifecycle_error(403, 'ROLE_FORBIDDEN')
+        if not order.checkout_fingerprint_version or not order.buyer_username:
+            raise lifecycle_error(409, 'ORDER_STATE_CONFLICT')
+        if application is not None:
+            raise lifecycle_error(409, 'CANCELLATION_PENDING')
+        if (order.status != OrderStatus.PENDING_SHIPMENT.value or order.stock_returned_at is not None
+                or any(i.shipped_at or i.quantity <= 0 for i in items)):
+            raise lifecycle_error(409, 'ORDER_STATE_CONFLICT')
+        for item in items:
+            item.shipped_at = _now()
+    else:
+        if target != OrderStatus.COMPLETED.value:
+            raise lifecycle_error(403, 'ROLE_FORBIDDEN')
+        if order.status != OrderStatus.SHIPPED.value or not items or any(not i.shipped_at for i in items):
+            raise lifecycle_error(409, 'ORDER_STATE_CONFLICT')
+        order.terminal_at = _now()
+    before = order.status
+    order.status, order.status_updated_at = target, _now()
+    await _audit_order(db, request, actor, order, 'STATUS_CHANGE', {'status': before}, {'status': target})
+    result = summary(order, items, application, actor)
+    await db.commit()
+    return result
 
 
 async def delete_order_service(db, request, background_tasks, current_user, order_id):
-    raise HTTPException(status_code=409, detail="訂單歷史不可刪除")
+    raise lifecycle_error(409, 'ORDER_STATE_CONFLICT')

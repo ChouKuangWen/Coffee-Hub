@@ -89,6 +89,10 @@ async def _scenario(env, monkeypatch):
             upgrade=importlib.util.module_from_spec(spec);spec.loader.exec_module(upgrade)
             await upgrade.migrate(conn, apply=True)
             await conn.run_sync(Users.metadata.create_all)
+            # Runtime uses the current lifecycle model; retain legacy 001/002
+            # assertions above, then apply its additive successor before API tests.
+            from tests.integration.test_cancellation_mysql import migration as cancellation_migration
+            await cancellation_migration().migrate(conn, apply=True)
         # 新建與升級後交易欄位、冪等索引及快照外鍵一致。
         fresh = create_async_engine(url.set(database=database + "_fresh"))
         try:
@@ -224,7 +228,8 @@ async def _scenario(env, monkeypatch):
             async with sessions() as db:
                 assert (await db.get(Orders,other_order['order_id'])).user_id == identities['buyer2']['user_id']
             check(await a.post('/orders/', json=payload(c1)), 409)
-            check(await b.get(f'/orders/{order_id}'), 403)
+            # API-22 hides inaccessible orders with RESOURCE_NOT_FOUND.
+            check(await b.get(f'/orders/{order_id}'), 404)
             details = check(await a.get(f'/order_items/by_order/{order_id}'))['items']
             assert len(details) == 2 and sum(Decimal(i['subtotal']) for i in details) == Decimal('34.75')
             # Preserve old mixed-Seller read isolation with historical fixtures;
@@ -241,16 +246,19 @@ async def _scenario(env, monkeypatch):
             for seller, name, own_p in [(s1, 'seller1', p1), (s2, 'seller2', p2)]:
                 sales = check(await seller.get('/orders/seller'))['items']
                 sales_order = next(order for order in sales if order['order_id'] == historical_id)
-                assert all('total' not in order and 'user_id' not in order for order in sales)
-                assert check(await seller.get(f'/orders/{historical_id}')) == sales_order
-                own = check(await seller.get(f'/order_items/by_order/{historical_id}'))['items']
+                # Single-Seller summaries now have total; only legacy sales
+                # views must exclude the whole mixed-order amount.
+                assert 'total' not in sales_order and 'user_id' not in sales_order
+                assert check(await seller.get(f'/orders/{historical_id}?sales=true')) == sales_order
+                own = check(await seller.get(f'/order_items/by_order/{historical_id}?sales=true'))['items']
                 assert len(own) == 1 and own[0]['seller_id'] == identities[name]['user_id']
                 assert 'order' not in own[0] and 'product' not in own[0]
                 other_item = next(i for i in historical_details if i['product_id'] != own_p['product_id'])
-                check(await seller.get(f"/order_items/{other_item['order_item_id']}"), 403)
+                check(await seller.get(f"/order_items/{other_item['order_item_id']}"), 404)
             check(await a.patch(f"/order_items/{details[0]['order_item_id']}", json={"order_id": order_id, "product_id": p2['product_id'], "quantity": 1, "price": "1"}), 409)
             check(await admin.delete(f'/orders/{order_id}'), 409)
-            check(await a.patch(f'/orders/{order_id}/status', json={'status': '已取消'}), 403)
+            # API-26 accepts shipping/completion only; cancellation is not a status PATCH input.
+            check(await a.patch(f'/orders/{order_id}/status', json={'status': '已取消'}), 422)
             check(await s1.patch(f"/products/{p1['product_id']}", json={'name': 'renamed', 'price': '99.00'}))
             check(await s1.delete(f"/products/{p1['product_id']}"), 204)
             assert check(await a.get(f'/order_items/by_order/{order_id}'))['items'] == details
@@ -339,9 +347,9 @@ async def _scenario(env, monkeypatch):
             async with sessions() as db:
                 assert await db.get(CartItem, untouched['cart_item_id']) is not None
             # 舊資料 NULL 不授予 Seller 權限，且不開放任意改寫。
-            check(await s1.get('/orders/1'), 403)
-            check(await s1.get('/order_items/1'), 403)
-            check(await s1.get('/order_items/by_order/1'), 403)
+            check(await s1.get('/orders/1'), 404)
+            check(await s1.get('/order_items/1'), 404)
+            check(await s1.get('/order_items/by_order/1'), 404)
             assert check(await admin.get('/order_items/1'))['seller_id'] is None
             check(await admin.patch('/order_items/1', json={'order_id': 1, 'quantity': 1, 'price': '1'}), 409)
             check(await admin.patch(f"/users/{identities['seller1']['user_id']}/activation", json={'is_active': False}))
