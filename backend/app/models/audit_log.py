@@ -13,6 +13,7 @@ class AuditLog(Base):
     target_id = Column(String(100), nullable=True)
     status = Column(String(20), nullable=False, default="SUCCESS")
     error_message = Column(Text, nullable=True)
+    reason = Column(String(500), nullable=True)
     before_data = Column(JSON, nullable=True)
     after_data = Column(JSON, nullable=True)
     request_id = Column(String(100), nullable=True)

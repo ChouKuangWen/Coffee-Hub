@@ -50,7 +50,7 @@ const handleLogout = async () => {
           <router-link v-if="authStore.user?.role_id === 1" to="/admin">管理後台</router-link>
           <template v-if="isSeller">
             <router-link to="/products" class="seller-link">我的商品</router-link>
-            <router-link to="/orders">訂單管理</router-link>
+            <router-link to="/seller/orders">銷售訂單</router-link>
           </template>
 
           <template v-if="isBuyer">

@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, func
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, func, Computed, UniqueConstraint
+from sqlalchemy.dialects.mysql import DATETIME
 from app.models.base import Base
 
 
@@ -13,3 +14,8 @@ class OrderCancellation(Base):
     reviewed_by = Column(Integer, ForeignKey("users.user_id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     review_note = Column(String(500), nullable=True)
+    closed_by = Column(Integer, ForeignKey('users.user_id', ondelete='RESTRICT'), nullable=True)
+    closed_at = Column(DATETIME(fsp=6), nullable=True)
+    closure_reason = Column(String(500), nullable=True)
+    pending_order_id = Column(Integer, Computed("CASE WHEN status = 'pending' THEN order_id ELSE NULL END", persisted=True))
+    __table_args__ = (UniqueConstraint('pending_order_id', name='uq_cancellation_pending'),)

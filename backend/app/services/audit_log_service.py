@@ -37,7 +37,7 @@ def safe_data(value):
             return text
         allowed = {"SUCCESS", "FAIL", "FAILED", "DENIED", "pending", "approved", "rejected",
                    "待付款", "已付款", "待出貨", "已出貨", "已完成", "已取消", "TWD",
-                   "GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"}
+                   "GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS", "closed_by_admin"}
         if key in {"changed_fields", "filter_fields"}:
             allowed |= {"username", "email", "phone", "address", "category", "action", "user_id",
                         "target_type", "target_id", "status", "request_id", "since", "until"}
@@ -69,12 +69,12 @@ def retention(category, action, at):
 
 
 async def record_required_action(db, request, *, user_id, action, target_id, before_data=None,
-                                 after_data=None, status="SUCCESS", category="ACCOUNT", target_type="USER"):
+                                 after_data=None, status="SUCCESS", category="ACCOUNT", target_type="USER", reason=None):
     at = now()
     label, expiry = retention(category, action, at)
     db.add(AuditLog(user_id=user_id, category=category, action=action, target_type=target_type,
         target_id=str(target_id) if target_id is not None else None, status=status,
-        before_data=safe_data(before_data), after_data=safe_data(after_data),
+        before_data=safe_data(before_data), after_data=safe_data(after_data), reason=reason,
         request_id=getattr(request.state, "request_id", None), created_at=at,
         retention_class=label, expires_at=expiry, is_held=False))
     await db.flush()

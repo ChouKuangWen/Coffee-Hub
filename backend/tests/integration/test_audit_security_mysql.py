@@ -66,6 +66,9 @@ async def scenario(env, monkeypatch):
                         await conn.execute(text(statement))
             assert tuple((await conn.execute(text("SELECT retention_class,expires_at,is_held FROM audit_logs WHERE id=1"))).one()) == ("UNCLASSIFIED", None, 0)
             assert (await conn.execute(text("SELECT COUNT(*) FROM schema_migrations WHERE version='005_audit_security'"))).scalar_one() == 1
+            # Keep 005 retention assertions, then upgrade for the current Audit model.
+            from tests.integration.test_cancellation_mysql import migration as cancellation_migration
+            await cancellation_migration().migrate(conn, apply=True)
             script = Path("../database/init.sql").read_text(encoding="utf-8")
             script = "\n".join(x for x in script.splitlines() if not x.lstrip().startswith("--"))
             ddl = next(x for x in script.split(";") if re.match(r"\s*CREATE TABLE IF NOT EXISTS `audit_logs`", x))

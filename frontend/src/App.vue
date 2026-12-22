@@ -20,6 +20,7 @@ onBeforeUnmount(() => { stopSessionSync?.(); });
     <Navbar v-else />
 
     <main class="main-content">
+      <p v-if="auth.orderOutcomeUncertain" role="status">尚無法確認上一次訂單操作是否完成。請重新確認登入身分並查詢訂單與取消歷史，不要直接重複送出操作。</p>
       <router-view :key="`${route.fullPath}:${auth.user?.user_id}:${auth.user?.role_id}`" />
     </main>
 

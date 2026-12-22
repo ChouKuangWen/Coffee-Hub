@@ -13,7 +13,9 @@ export const useAuthStore = defineStore('auth', {
     // 標記是否已經執行過初始化的身份檢查，防止畫面閃爍
     isInitialized: false,
     sessionRevision: 0,
-    identityEpoch: 0
+    identityEpoch: 0,
+    // Memory-only generic warning; never contains an order ID or personal data.
+    orderOutcomeUncertain: false
   }),
 
   actions: {
@@ -21,6 +23,7 @@ export const useAuthStore = defineStore('auth', {
     setLoginStatus(status, userData = null, { notify = true } = {}) {
       this.sessionRevision++;
       if (this.user?.user_id !== userData?.user_id || this.user?.role_id !== userData?.role_id) {
+        this.orderOutcomeUncertain = false;
         clearCheckoutKeys(status ? checkoutStorageKey(userData) : null);
         this.identityEpoch++;
         useCartStore().$reset();
@@ -33,6 +36,7 @@ export const useAuthStore = defineStore('auth', {
     // 2. 初始化檢查：給 Navbar.vue 在 onMounted 時呼叫
     // 確保重新整理頁面後，能自動根據 Cookie/Token 恢復登入狀態
     clearSession({ notify = true, preserveCheckoutKey = false } = {}) {
+      if (!preserveCheckoutKey) this.orderOutcomeUncertain = false;
       if (!preserveCheckoutKey) clearCheckoutKeys();
       const hadIdentity = this.isLoggedIn || this.user !== null;
       this.sessionRevision++;
