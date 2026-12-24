@@ -20,7 +20,8 @@ from app.core.local_image_storage import LocalImageStorage
 from app.models.image_asset import ImageAsset
 from app.models.audit_log import AuditLog
 from app.models.products import Products
-from app.services.audit_log_service import record_required_action
+from app.services.audit_log_service import record_required_action, rollback_audit
+from app.services.maintenance_service import protected
 
 MAX_BYTES = 5 * 1024 * 1024
 FORMATS = {"JPEG": ("image/jpeg", "jpg"), "PNG": ("image/png", "png"), "WEBP": ("image/webp", "webp")}
@@ -155,6 +156,27 @@ async def _audit(db, request, actor_id, action, product_id, before=None, after=N
         action=action, target_id=product_id, before_data=before, after_data=after, status=status)
 
 
+async def _inspect_cleanup_object(asset, context, *, recovery):
+    """NotFound is recovery only after a previously committed delete intent."""
+    backend, _, bucket, _, _, local = context
+    if local:
+        actual = await run_in_threadpool(local.inspect_object, asset.object_name)
+        if actual is None:
+            if not recovery:
+                raise ValueError('IMAGE_OBJECT_MISSING_WITHOUT_INTENT')
+        elif actual != asset.content_sha256:
+            raise ValueError('IMAGE_IDENTITY_MISMATCH')
+    else:
+        actual = await run_in_threadpool(gcs_storage.inspect_object, bucket, asset.object_name)
+        if actual is None:
+            if not recovery:
+                raise ValueError('IMAGE_OBJECT_MISSING_WITHOUT_INTENT')
+        elif (actual['held'] or actual['metadata'].get('coffeehub_image_id') != asset.image_id
+                or actual['metadata'].get('sha256') != asset.content_sha256
+                or actual['generation'] != asset.generation):
+            raise ValueError('REMOTE_HOLD_OR_IDENTITY_MISMATCH')
+
+
 async def _upload_unconfirmed(db, request, actor, product_id, image_id):
     # This only annotates the already-persisted intent; it never grants access or
     # schedules an unapproved orphan deletion, even if the Session was revoked.
@@ -211,6 +233,7 @@ async def synchronize_product_images(db, request, actor, product, before_urls, b
                "image_ids": added, "cleanup_candidates": removed})
 
 
+@protected
 async def upload_product_image(db, request, actor, product_id, contents, declared_type):
     from app.services.product_service import _locked_product
     context = _storage()
@@ -271,6 +294,7 @@ async def upload_product_image(db, request, actor, product_id, contents, declare
         raise HTTPException(status_code=503, detail="上傳未確認，原圖片未變更；上傳意圖已保留供追查")
 
 
+@protected
 async def process_image_cleanup(db, request, actor, dry_run=True, limit=10):
     from app.services.product_service import _locked_product
     if actor.role_id != 1:
@@ -339,6 +363,18 @@ async def process_image_cleanup(db, request, actor, dry_run=True, limit=10):
             if dry_run:
                 await db.rollback()
                 continue
+            recovery = False
+            if asset.state == 'deleting':
+                prior_intent = (await db.execute(select(AuditLog.id).where(
+                    AuditLog.category == 'IMAGE', AuditLog.action == 'IMAGE_DELETE_INTENT',
+                    AuditLog.target_type == 'PRODUCT', AuditLog.target_id == str(product_id),
+                    AuditLog.status == 'SUCCESS', AuditLog.created_at >= detached_at,
+                    func.json_unquote(func.json_extract(AuditLog.after_data, '$.image_id')) == image_id)
+                    .limit(1))).scalar_one_or_none()
+                if prior_intent is None:
+                    raise ValueError('IMAGE_DELETE_INTENT_REQUIRED')
+                recovery = True
+            await _inspect_cleanup_object(asset, context, recovery=recovery)
             asset.state = "deleting"
             asset.cleanup_attempts += 1
             asset.cleanup_after = _after(_retry())
@@ -393,10 +429,12 @@ async def process_image_cleanup(db, request, actor, dry_run=True, limit=10):
             await db.commit()
             result["deleted"] += 1
         except HTTPException:
-            await db.rollback()
+            if not await rollback_audit(db):
+                raise HTTPException(status_code=503, detail='圖片清理狀態暫時無法確認') from None
             raise
         except Exception as exc:
-            await db.rollback()
+            if not await rollback_audit(db):
+                raise HTTPException(status_code=503, detail='圖片清理狀態暫時無法確認') from None
             result["failed"] += 1
             logging.getLogger(__name__).warning("Image cleanup retry required (%s)", type(exc).__name__)
             # 意圖已持久保存；只記錄固定錯誤碼，不輸出 GCS 憑證／例外細節。
@@ -411,6 +449,6 @@ async def process_image_cleanup(db, request, actor, dry_run=True, limit=10):
                     after={"image_id": image_id}, status="FAILED")
                 await db.commit()
             except Exception as retry_exc:
-                await db.rollback()
+                await rollback_audit(db)
                 logging.getLogger(__name__).error("Image cleanup retry persistence failed (%s)", type(retry_exc).__name__)
     return result

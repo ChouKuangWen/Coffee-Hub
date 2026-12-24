@@ -145,19 +145,13 @@ def _checkout_summary(row, pending):
 
 
 async def _checkout_detail(db, row, replayed):
+    from app.services.recipient_lifecycle import recipient_state
     lines = (await db.execute(select(OrderItems).options(lazyload('*'))
         .where(OrderItems.order_id == row.order_id).order_by(OrderItems.order_item_id)
         .with_for_update().execution_options(populate_existing=True))).scalars().all()
     pending = await _checkout_pending(db, row.order_id)
-    state, recipient = 'missing', None
-    if row.recipient_cleared_at is not None:
-        state = 'cleared'
-    elif (row.terminal_at is not None and row.status in ('已完成', '已取消')
-          and _now() >= row.terminal_at + timedelta(days=90)
-          and not (row.recipient_hold and row.recipient_hold_ref)):
-        state = 'expired'
-    elif all(value is not None for value in (row.recipient_name, row.recipient_phone, row.recipient_address)):
-        state = 'provided'
+    state, recipient = recipient_state(row, _now()), None
+    if state == 'provided':
         recipient = RecipientView(name=row.recipient_name, phone=row.recipient_phone, address=row.recipient_address)
     return CheckoutDetail(**_checkout_summary(row, pending).model_dump(), seller_id=row.seller_id,
         items=[CheckoutLine(order_item_id=i.order_item_id, product_id=i.product_id,
