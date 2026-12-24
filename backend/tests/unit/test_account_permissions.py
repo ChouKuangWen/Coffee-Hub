@@ -42,8 +42,22 @@ def isolated_app():
         users = importlib.import_module("app.services.user_service")
         deps = importlib.import_module("app.dependencies")
         token = importlib.import_module("app.core.jwt")
+        # These pre-maintenance tests deliberately use mocked DB Sessions. Real
+        # barrier behavior is exercised by the dedicated InnoDB tests, which
+        # restore this original callable. Production has no bypass setting.
+        from contextlib import asynccontextmanager
+        maintenance = importlib.import_module('app.services.maintenance_service')
+        real_admission = maintenance.admission
+        @asynccontextmanager
+        async def fake_admission(db):
+            yield
+        patch.setattr(maintenance, 'admission', fake_admission)
+        gate = importlib.import_module('app.core.maintenance_middleware')
+        real_request_admission = gate.request_admission
+        patch.setattr(gate, 'request_admission', fake_admission)
         yield SimpleNamespace(app=main.app, auth=auth, users=users, deps=deps,
-                              token=token, get_db=get_db)
+                              token=token, get_db=get_db, real_admission=real_admission,
+                              real_request_admission=real_request_admission)
         main.app.dependency_overrides.clear()
         # 不讓隔離替身污染後續整合測試的模組匯入。
         for name in set(sys.modules) - existing_modules:

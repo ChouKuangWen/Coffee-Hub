@@ -333,3 +333,17 @@ CREATE TABLE stock_movements (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations(version) VALUES ('007_checkout_core');
+INSERT IGNORE INTO schema_migrations(version) VALUES ('008_order_cancellation');
+
+-- Persistent cross-process maintenance admission; never reset existing state.
+CREATE TABLE IF NOT EXISTS maintenance_control (
+ id INT NOT NULL PRIMARY KEY, state VARCHAR(30) NOT NULL,
+ owner VARCHAR(36) NULL, updated_at DATETIME NULL
+) ENGINE=InnoDB;
+INSERT IGNORE INTO maintenance_control(id,state) VALUES (1,'normal'),(2,'barrier');
+CREATE TABLE IF NOT EXISTS maintenance_operations (
+ operation_id VARCHAR(36) NOT NULL PRIMARY KEY,
+ lease_connection_id BIGINT NOT NULL, created_at DATETIME NOT NULL,
+ worker_host VARCHAR(255) NULL, worker_pid INT NULL
+) ENGINE=InnoDB;
+INSERT IGNORE INTO schema_migrations(version) VALUES ('009_maintenance_control');
