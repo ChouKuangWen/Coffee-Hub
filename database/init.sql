@@ -238,7 +238,7 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
     INDEX `idx_target` (`target_type`, `target_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Batch 2: new installations only; existing databases use migration 001.
+-- Batch 2：只供新安裝使用；既有資料庫須走 Migration 001。
 CREATE TABLE seller_applications (
     application_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -335,7 +335,7 @@ CREATE TABLE stock_movements (
 INSERT IGNORE INTO schema_migrations(version) VALUES ('007_checkout_core');
 INSERT IGNORE INTO schema_migrations(version) VALUES ('008_order_cancellation');
 
--- Persistent cross-process maintenance admission; never reset existing state.
+-- 持久保存跨程序維護閘門；不能重設既有狀態。
 CREATE TABLE IF NOT EXISTS maintenance_control (
  id INT NOT NULL PRIMARY KEY, state VARCHAR(30) NOT NULL,
  owner VARCHAR(36) NULL, updated_at DATETIME NULL

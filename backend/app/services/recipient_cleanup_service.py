@@ -1,4 +1,4 @@
-"""Bounded, resumable recipient maintenance. Caller supplies an independent Session."""
+"""分批且可接續的收件資料清理；呼叫端必須提供獨立 Session。"""
 import logging
 from datetime import datetime, timezone
 from uuid import UUID
@@ -11,7 +11,7 @@ from app.services.maintenance_service import protected
 
 
 class RecipientCleanupFailed(Exception):
-    """Fixed error only; callers must never print a database exception."""
+    """只使用固定錯誤碼；呼叫端不得印出原始資料庫例外。"""
 
 
 @protected
@@ -29,10 +29,9 @@ async def cleanup_recipients(db, request, *, after_id, through_id, limit=100,
                   next_after_id=after_id, has_more=True, anomalies=[],
                   operation_id=request.state.request_id)
     try:
-        # Only IDs in an explicitly approved interval. The scan cap bounds work
-        # even if every old row is invalid; callers resume at next_after_id.
-        # Include already-cleared IDs in the cursor too: filtering them before
-        # LIMIT could force an arbitrarily long physical scan of cleared rows.
+        # 只掃描明確核准的 ID 範圍，並限制每次掃描量；遇到大量異常舊單也能停止，
+        # 由呼叫端從 next_after_id 接續。已清理資料也納入游標，
+        # 避免先過濾再 LIMIT，導致資料庫仍需掃過大量舊資料。
         ids = (await db.execute(select(Orders.order_id).where(
             Orders.order_id > after_id, Orders.order_id <= through_id).order_by(Orders.order_id)
             .limit(scan_limit))).scalars().all()
@@ -51,8 +50,8 @@ async def cleanup_recipients(db, request, *, after_id, through_id, limit=100,
                 continue
             result['candidates'] += 1
             if not dry_run:
-                # Explicit self-assignment preserves the historical onupdate
-                # timestamp: this maintenance is not a business status change.
+                # 明確保留原時間，避免 ORM 的 onupdate 自動更新；
+                # 收件資料清理不代表訂單業務狀態改變。
                 await db.execute(update(Orders).where(Orders.order_id == order_id).values(
                     recipient_name=None, recipient_phone=None, recipient_address=None,
                     recipient_cleared_at=at, status_updated_at=Orders.status_updated_at)

@@ -1,7 +1,6 @@
-"""Explicit event semantics shared by new writes and read-only legacy inventory.
+"""新事件與舊紀錄唯讀盤點共用的保存分類規則。
 
-Existing rows are never reclassified here. Ambiguous or noncanonical legacy
-dates require review instead of being treated as deletion authorization.
+這裡不直接重分類舊紀錄。分類或期限不明的資料須人工核對，不能作為刪除依據。
 """
 from datetime import datetime, timedelta, timezone
 import re
@@ -41,7 +40,7 @@ def retention(category, action, at):
     labels = []
     if action in HIGH_RISK.get(category, set()):
         labels.append('HIGH_RISK')
-    # A known management action cannot be shortened by a sensitive-read label.
+    # 已知的管理異動不能因被標成敏感查閱，就縮短原本應有的保存期限。
     if category == 'SENSITIVE_READ' and action in set().union(*HIGH_RISK.values()):
         labels.append('HIGH_RISK')
     if category in {'SENSITIVE_READ', 'AUDIT', 'USER', 'ORDER'} and action in READS:
@@ -73,8 +72,8 @@ def cleanup_eligible(row, at):
     if row.is_held is not False or created is None or expiry is None or created > at:
         return False
     label, expected = retention(row.category, row.action, created)
-    # Never silently adopt a shorter policy, an unknown event or an inconsistent
-    # historical deadline. Inventory can flag these for separate manual approval.
+    # 不默默套用較短的保存政策，也不把未知事件或不一致的歷史期限當成刪除授權。
+    # 唯讀盤點可標示這些異常，交由另外核准的程序處理。
     return label != 'UNCLASSIFIED' and row.retention_class == label and expiry == expected and expiry <= at
 
 

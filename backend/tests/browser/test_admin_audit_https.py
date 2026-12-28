@@ -1,6 +1,6 @@
-"""Optional real Chrome + HTTPS + isolated MySQL. No production certificates.
+"""可選的真實 Chrome、HTTPS 與隔離 MySQL 驗證，不使用正式憑證。
 
-Run explicitly with COFFEEHUB_RUN_BROWSER=true after the frontend build.
+前端 Build 完成後，以 COFFEEHUB_RUN_BROWSER=true 明確啟用。
 """
 import asyncio
 import base64
@@ -109,7 +109,7 @@ async def scenario(env,tmp,monkeypatch):
     chrome=os.environ.get('COFFEEHUB_BROWSER_EXE','C:/Program Files/Google/Chrome/Application/chrome.exe')
     if not Path(chrome).is_file():pytest.skip('Chrome executable unavailable')
     repo=Path(__file__).resolve().parents[3];dist=tmp/'dist'
-    # Never use a deployment build's remote API URL in isolated browser tests.
+    # 隔離瀏覽器測試不得沿用部署 Build 中的遠端 API URL。
     build_env=os.environ.copy();build_env['VITE_API_BASE_URL']=''
     subprocess.run(['node',str(repo/'frontend/node_modules/vite/bin/vite.js'),'build','--mode','production',
         '--outDir',str(dist),'--emptyOutDir'],cwd=repo/'frontend',env=build_env,check=True,
@@ -205,7 +205,7 @@ async def scenario(env,tmp,monkeypatch):
             browser.js('Array.from(document.querySelectorAll("button")).find(e=>e.textContent.trim()==="清除篩選").click()')
             browser.wait('document.querySelectorAll("tbody tr").length===25')
             browser.fill('input[type=datetime-local]','2024-02-29T09:00')
-            # Each datetime input is the only input within its label.
+            # 每個日期時間輸入欄位都是所屬 label 內唯一的 input。
             browser.js('(()=>{const e=document.querySelectorAll("input[type=datetime-local]")[1];e.value="2024-02-29T11:00";e.dispatchEvent(new Event("input",{bubbles:true}));})()')
             submit();browser.wait('document.querySelectorAll("tbody tr").length===25 && !document.body.innerText.includes("載入中")')
             dates=[params for method,path,params in browser.requests if path=='/audit-logs' and 'since' in params]
@@ -229,13 +229,13 @@ async def scenario(env,tmp,monkeypatch):
             async with sessions() as db:
                 await db.execute(text('DROP TRIGGER browser_audit_failure'))
                 await db.commit()
-            # Delay an already authorized response while logging out and switching Admin.
+            # 延遲已授權的回應，期間登出並切換 Admin，驗證晚到資料不會恢復舊畫面。
             hold.touch();delay.touch();submit()
             for _ in range(100):
                 if not delay.exists():break
                 await asyncio.sleep(.02)
             assert not delay.exists(),'ISOLATED_DELAY_NOT_REACHED'
-            browser.js('true')  # Drain network events before identifying the delayed request.
+            browser.js('true')  # 先處理完既有網路事件，再辨識需要延遲的請求。
             delayed={key for key,(method,path)in browser.request_ids.items()
                 if method=='GET' and path=='/audit-logs' and key not in browser.finished}
             assert delayed,'ISOLATED_DELAYED_REQUEST_NOT_OBSERVED'

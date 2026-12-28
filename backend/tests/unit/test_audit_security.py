@@ -55,7 +55,7 @@ def test_validation_omits_password_input(isolated_app):
 
 
 def test_asyncmy_nested_mapping_is_escaped_as_a_value():
-    """Regression for GHSA-qhqw-rrw9-25rm; no connection or SQL execution."""
+    """GHSA-qhqw-rrw9-25rm 回歸測試；不建立連線，也不執行 SQL。"""
     import asyncio
     from asyncmy.connection import Connection
     from asyncmy.cursors import Cursor

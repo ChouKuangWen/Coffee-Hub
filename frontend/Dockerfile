@@ -1,4 +1,4 @@
-# ------------ 1. Build Stage ------------ 
+# ------------ 1. 前端 Build 階段 ------------
 FROM node:20 AS build
 WORKDIR /app 
 COPY package*.json ./ 
@@ -9,7 +9,7 @@ ARG VITE_LOCAL_PRODUCT_IMAGES=false
 ENV VITE_LOCAL_PRODUCT_IMAGES=$VITE_LOCAL_PRODUCT_IMAGES
 RUN npm run build
 
-# ------------ 2. Nginx Production Stage ------------ 
+# ------------ 2. Nginx 正式執行階段 ------------
 FROM nginx:1.25-alpine
 
 # 刪除 default.conf（避免衝突） 

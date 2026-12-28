@@ -20,7 +20,7 @@ function New-LocalSecret {
     return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
 }
 
-# Copy tracked source only: never send local .env, keys, venv or node_modules.
+# 只複製 Git 追蹤的來源，不傳送本機 .env、金鑰、venv 或 node_modules。
 $tracked = & git -C $repo -c core.quotepath=false ls-files -- backend frontend
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read tracked project source.' }
 foreach ($relative in $tracked) {
@@ -62,8 +62,8 @@ $composeArgs = @('compose', '-p', $runId, '--env-file', $envFile,
     '-f', (Join-Path $repo 'docker-compose.integration.yml'),
     '-f', (Join-Path $repo 'docker-compose.local.yml'),
     '-f', (Join-Path $repo 'docker-compose.demo.yml'))
-# Windows PowerShell treats Docker's normal stderr progress as error records
-# when output is redirected. Judge startup by Docker's exit code instead.
+# Windows PowerShell 在重新導向輸出時，會把 Docker 寫到 stderr 的正常進度當成錯誤紀錄；
+# 因此以 Docker 退出碼判斷啟動是否成功。
 $previousPreference = $ErrorActionPreference
 try {
     $ErrorActionPreference = 'Continue'
@@ -72,7 +72,7 @@ try {
 } finally { $ErrorActionPreference = $previousPreference }
 if ($startupExit -ne 0) { throw "Startup failed; resources retained. State: $stateFile" }
 
-# One-time initialization, inside the newly created container. Refuse existing data.
+# 只在全新容器內初始化一次；發現既有資料就拒絕執行。
 $initialize = @'
 import asyncio, os, json
 from pathlib import Path

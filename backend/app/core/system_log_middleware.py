@@ -4,17 +4,10 @@ from fastapi import Request
 from app.core.logger import system_logger
 
 async def system_log_middleware(request: Request, call_next):
-    """
-    Middleware：記錄「系統層級」的 log（System Log）
+    """記錄系統層級日誌的 Middleware。
 
-    設計目的：
-    - 記錄每一個 request 的行為（method / path / status）
-    - 記錄 latency（效能分析）
-    - 搭配 request_id 做 tracing
-
-    注意：
-    - 只做觀測，不寫 business logic
-    - 不應該操作 DB
+    保存請求方法、路徑、狀態與耗時，並以 request_id 串聯紀錄。
+    只負責觀測，不處理業務邏輯，也不直接操作資料庫。
     """
 
     # 取得 request_id（如果沒有就給預設值）

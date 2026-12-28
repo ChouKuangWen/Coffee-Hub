@@ -1,4 +1,4 @@
-"""Route/service contract tests with isolated DB doubles, not MySQL evidence."""
+"""使用隔離資料庫替身驗證 Router 與 Service 契約，不視為 MySQL 驗收證據。"""
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,7 +8,7 @@ from tests.unit.test_account_permissions import isolated_app, context
 
 
 def credentials(context, monkeypatch, role):
-    # The shared fixture's domainless Customer cookie must not shadow server cookies.
+    # 共用 Fixture 中未指定網域的 Customer Cookie，不能蓋過伺服器設定的 Cookie。
     context.client.cookies.clear()
     context.user.role_id = role
     context.user.role = SimpleNamespace(name={1: 'Admin', 2: 'Seller', 3: 'Customer'}[role])

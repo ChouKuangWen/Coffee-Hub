@@ -1,7 +1,7 @@
-"""Authenticated bounded backup packages. Keys are supplied by the operator.
+"""限制備份封裝大小，並驗證加密內容的完整性；金鑰由維護人員提供。
 
-Only encrypted bytes reach disk. The manifest is inside the Fernet envelope,
-not a separately editable checksum file. No custom cryptographic construction.
+備份封裝只以密文寫入磁碟。Manifest 也放在 Fernet 加密封裝內，
+不使用可被單獨修改的檢查碼檔案，也不自行設計加密演算法。
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -22,7 +22,7 @@ MAX_PACKAGE = 128 * 1024 * 1024
 
 
 class BackupError(Exception):
-    """Fixed diagnostic codes only. Never include SQL, credentials or payloads."""
+    """只攜帶固定診斷碼，不包含 SQL、憑證或請求內容。"""
 
 
 def now():
@@ -59,7 +59,7 @@ def decrypt_package(contents, key):
 
 @contextmanager
 def directory(root):
-    """Pin all directory components against path replacement during file IO."""
+    """操作檔案時保留各層目錄的 Handle 或描述符，防止路徑被替換。"""
     root = Path(root)
     if not root.is_absolute() or not root.is_dir():
         raise BackupError('BACKUP_DIRECTORY_MISSING')
@@ -113,6 +113,7 @@ def read_artifact(root, name):
 
 
 def publish(root, name, encrypted):
+    """先保存並核對暫存密文，再原子發布；目的檔已存在時不能覆蓋。"""
     filename(name)
     temporary = f'.{uuid4()}.partial'
     if len(encrypted) > MAX_PACKAGE:
@@ -131,7 +132,7 @@ def publish(root, name, encrypted):
                 if source.read(MAX_PACKAGE+1)!=encrypted:
                     raise BackupError('BACKUP_READBACK_FAILED')
             if fd is None:
-                os.rename(path / temporary, path / name)  # Windows never replaces.
+                os.rename(path / temporary, path / name)  # Windows 在目的檔已存在時不會覆蓋。
             else:
                 os.link(temporary, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
                 unlink(temporary)
@@ -146,7 +147,7 @@ def publish(root, name, encrypted):
 
 
 def quarantine(root,name,expected):
-    """Retain this attempt as an unselectable encrypted failure, never delete it."""
+    """將本次失敗的密文隔離為不可選用的備份，保留供追查，不直接刪除。"""
     if digest(read_artifact(root,name))!=digest(expected):
         raise BackupError('BACKUP_FILE_CHANGED')
     with directory(root) as (path,fd):
@@ -155,17 +156,17 @@ def quarantine(root,name,expected):
 
 
 def physical_device(path):
-    """Native Linux only. Overlay/virtual/NAS/Windows mappings need approval.
+    """僅支援原生 Linux 裝置驗證；Overlay、虛擬磁碟、NAS 與 Windows 對應方式須另行核准。
 
-Require a single physical block ancestor with a stable hardware serial/WWN.
-Neither partition IDs nor st_dev alone establish physical separation.
+必須追溯到單一實體磁碟，並具有穩定的硬體序號或 WWN。
+分割區識別碼或 st_dev 本身，都不足以證明來源與目的地位於不同實體裝置。
 """
     if os.name != 'posix' or Path('/.dockerenv').exists():
         raise BackupError('PHYSICAL_DEVICE_VERIFICATION_UNAVAILABLE')
     try:
         virtualization = subprocess.run(['systemd-detect-virt'], capture_output=True, timeout=10)
         if virtualization.returncode != 1 or virtualization.stdout.strip() != b'none':
-            raise ValueError()  # virtual disk IDs do not prove physical isolation
+            raise ValueError()  # 虛擬磁碟識別碼不能證明實體裝置已隔離。
         mount = json.loads(subprocess.run(['findmnt', '--json', '--target', str(path),
             '--output', 'SOURCE,TARGET,FSTYPE'], capture_output=True, check=True, timeout=10).stdout)['filesystems'][0]
         source = mount['source']

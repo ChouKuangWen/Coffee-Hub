@@ -68,7 +68,7 @@ test('soft deactivation uses DELETE and ignores results after leaving the page',
 
 test('renaming from an old form never submits unchanged inventory, price, or images', async () => {
   const original = { name: 'bean', price: '12.50', stock: 8, is_active: true, main_image: '/old.webp', sub_images: [] };
-  // Another transaction has already reduced stock to 7 while this form was open.
+  // 表單開啟期間，另一筆 Transaction 已將庫存扣至 7。
   const server = { ...original, stock: 7 };
   const form = { ...original, name: 'renamed bean', sub_images: [] };
   let submitted;

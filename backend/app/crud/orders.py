@@ -10,25 +10,25 @@ from app.models.products import Products
 from app.schemas.orders import OrderCreate, OrderUpdateStatus
 from datetime import datetime
 
-# CREATE
+# 建立訂單
 async def create_order(db: AsyncSession, order: OrderCreate):
     new_order = Orders(**order.model_dump(mode="json"))
     db.add(new_order)
     await db.flush()
     return new_order
 
-# GET SINGLE
+# 查詢單筆訂單
 async def get_order(db: AsyncSession, order_id: int):
     result = await db.execute(
         select(Orders).where(Orders.order_id == order_id)
     )
     return result.scalars().first()
 
-# GET SINGLE WITH ITEMS (強化款：供 Service 權限檢查與詳情顯示使用)
+# 一併載入訂單明細，供 Service 驗證權限及組合詳細回應。
 async def get_order_with_items(db: AsyncSession, order_id: int):
     """
-    獲取訂單並預加載明細與產品資訊
-    這能解決 Service 層檢查 is_seller 時抓不到 item.product 的問題
+    載入訂單、明細及其商品關聯，供呼叫端後續處理。
+    此函式不驗證角色權限，對外回應仍須由 Service 授權並組合 DTO。
     """
     result = await db.execute(
         select(Orders)
@@ -40,16 +40,16 @@ async def get_order_with_items(db: AsyncSession, order_id: int):
     )
     return result.scalars().first()
 
-# GET BY USER
+# 依買家查詢訂單
 async def get_orders_by_user(db: AsyncSession, user_id: int):
     result = await db.execute(
         select(Orders)
-        .options(selectinload(Orders.order_items)) # 預加載明細，防止 Pydantic 422 報錯
+        .options(selectinload(Orders.order_items)) # 預先載入明細，避免取用時才觸發非預期的延遲查詢。
         .where(Orders.user_id == user_id)
     )
     return result.scalars().all()
 
-# GET BY SELLER
+# 依 Seller 查詢訂單
 async def get_orders_by_seller(db: AsyncSession, seller_id: int):
     stmt = (
         select(Orders)
@@ -62,12 +62,12 @@ async def get_orders_by_seller(db: AsyncSession, seller_id: int):
     result = await db.execute(stmt)
     return result.scalars().all()
 
-# GET ALL (ADMIN)
+# Admin 查詢全部訂單
 async def get_all_orders(db: AsyncSession):
     result = await db.execute(select(Orders).options(selectinload(Orders.order_items)))
     return result.scalars().all()
 
-# UPDATE STATUS
+# 更新訂單狀態
 async def update_order_status(db: AsyncSession, order, new_status: str):
     order.status = new_status
     if hasattr(order, "status_updated_at"):
@@ -76,7 +76,7 @@ async def update_order_status(db: AsyncSession, order, new_status: str):
     await db.flush()
     return order
 
-# DELETE
+# 刪除訂單
 async def delete_order(db: AsyncSession, order: Orders):
     await db.execute(
         delete(OrderItems).where(OrderItems.order_id == order.order_id)

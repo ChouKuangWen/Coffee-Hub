@@ -25,8 +25,8 @@ from app.services.maintenance_service import protected
 
 MAX_BYTES = 5 * 1024 * 1024
 FORMATS = {"JPEG": ("image/jpeg", "jpg"), "PNG": ("image/png", "png"), "WEBP": ("image/webp", "webp")}
-# A 20 MP decode creates several pixel buffers. Do not allow the thread pool
-# to multiply those allocations; reject excess work instead of retaining a queue.
+# 解碼 2,000 萬像素圖片會建立多份像素緩衝區。限制同時解碼的數量，
+# 超量時直接拒絕，避免執行緒與等待佇列持續占用記憶體。
 _decode_slot = threading.BoundedSemaphore(1)
 
 
@@ -157,7 +157,7 @@ async def _audit(db, request, actor_id, action, product_id, before=None, after=N
 
 
 async def _inspect_cleanup_object(asset, context, *, recovery):
-    """NotFound is recovery only after a previously committed delete intent."""
+    """只有先前已 Commit 刪除意圖，才能將 NotFound 視為刪除恢復的依據。"""
     backend, _, bucket, _, _, local = context
     if local:
         actual = await run_in_threadpool(local.inspect_object, asset.object_name)
@@ -178,8 +178,8 @@ async def _inspect_cleanup_object(asset, context, *, recovery):
 
 
 async def _upload_unconfirmed(db, request, actor, product_id, image_id):
-    # This only annotates the already-persisted intent; it never grants access or
-    # schedules an unapproved orphan deletion, even if the Session was revoked.
+    # 這裡只補記已保存的上傳意圖，不授予操作權限，也不安排未核准的孤立圖片刪除。
+    # 即使原 Session 已撤銷，仍需保留可追查的結果。
     logging.getLogger(__name__).warning("Image upload requires reconciliation image_id=%s", image_id)
     try:
         asset = (await db.execute(select(ImageAsset).where(ImageAsset.image_id == image_id,
@@ -212,7 +212,7 @@ async def synchronize_product_images(db, request, actor, product, before_urls, b
     for url in after_urls:
         asset = by_url.get(url)
         if not asset and url in before_urls:
-            continue  # Existing unmanaged URLs may remain, but cannot be newly added.
+            continue  # 舊有未登記 URL 可以原樣保留，但不能新增引用。
         if (not asset or asset.product_id != product.product_id or asset.state != "ready"
                 or not _matches(asset, _storage())):
             raise HTTPException(status_code=409, detail="只能關聯本商品已完成驗證上傳的圖片")
@@ -305,7 +305,7 @@ async def process_image_cleanup(db, request, actor, dry_run=True, limit=10):
     backend, scope, bucket, environment, prefix, local = context
     if not dry_run and not getattr(settings, "IMAGE_DELETE_ENABLED", False):
         raise HTTPException(status_code=403, detail="實際圖片刪除預設關閉")
-    # Even an empty dry-run must revalidate the current Admin Session.
+    # 即使沒有候選圖片，預覽也必須重新驗證目前 Admin Session。
     from app.services.product_service import _lock_active_actor
     current = await _lock_active_actor(db, request, actor)
     if current.role_id != 1:
@@ -333,7 +333,7 @@ async def process_image_cleanup(db, request, actor, dry_run=True, limit=10):
                 result["skipped"] += 1
                 await db.rollback()
                 continue
-            # Legacy deadlines and never-associated uploads are not deletion authority.
+            # 舊清理期限與未曾關聯的上傳紀錄，都不能單獨作為刪除授權。
             detached_at = (await db.execute(select(func.max(AuditLog.created_at)).where(
                 AuditLog.category == "IMAGE", AuditLog.action == "IMAGE_ASSOCIATE",
                 AuditLog.status == "SUCCESS", func.json_contains(
@@ -384,10 +384,9 @@ async def process_image_cleanup(db, request, actor, dry_run=True, limit=10):
             await _audit(db, request, actor_id, "IMAGE_DELETE_INTENT", product_id, after={"image_id": image_id})
             await db.commit()
             intent_saved = True
-            # The durable intent survives failures, but its Commit released the
-            # authorization/hold locks. Reacquire and keep them through storage
-            # deletion and finalization, so a new hold or revoked Admin wins
-            # before deletion rather than being noticed only afterwards.
+            # 刪除意圖雖已保存，但 Commit 也釋放了授權與保全資料的鎖。
+            # 重新取得鎖後重驗，讓等待期間已 Commit 的保全或 Admin 撤銷能阻止刪除。
+            # 鎖須持有到實體刪除與結果寫入結束，避免重驗後狀態又被修改。
             await _locked_product(db, request, actor, product_id)
             asset = (await db.execute(select(ImageAsset).where(ImageAsset.image_id == image_id)
                 .with_for_update().execution_options(populate_existing=True))).scalar_one()

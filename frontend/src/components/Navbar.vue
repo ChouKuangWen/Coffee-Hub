@@ -16,7 +16,7 @@ const isBuyer = computed(() => [2, 3].includes(authStore.user?.role_id));
 const initNavbar = async () => {
   const isAuth = await authStore.checkAuth();
   if (isAuth) {
-    // 只有買家身分 (role === 3) 才需要執行購物車 API
+    // Customer（3）與 Seller（2）都可使用購物車；Admin 不載入購物車資料。
     if ([2, 3].includes(authStore.user?.role_id)) {
       await cartStore.fetchCart(true);
     }

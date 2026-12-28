@@ -1,16 +1,16 @@
-// Display-only mapping: never write local URLs back into product data.
+// 只為顯示對應本機圖片，不能將替代 URL 寫回商品資料。
 const localDemo = import.meta.env.VITE_LOCAL_PRODUCT_IMAGES === 'true';
 
 export function productImageSource(product) {
   const image = product?.main_image || '';
   if (!localDemo) return image;
 
-  // Preserve registered uploads from this local site's GCS emulator.
+  // 保留這個本機網站 GCS 模擬器中已登記的上傳網址。
   if (image) {
     try {
       if (new URL(image, window.location.origin).origin === window.location.origin) return image;
     } catch {
-      // Invalid or external legacy URLs use local files, never external fallback.
+      // 無效或指向外部的舊 URL 改用本機檔案，不退回外部來源載入。
     }
   }
 

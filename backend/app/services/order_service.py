@@ -117,7 +117,7 @@ async def _checkout_existing(db, user_id, key):
 
 def _verify_checkout_content(row, checkout):
     if not row.checkout_fingerprint_version:
-        # Legacy item-only hashes cannot prove recipient equality.
+        # 舊版只比對品項的驗證碼，無法證明收件內容也相同。
         raise checkout_error(409, 'IDEMPOTENCY_CONFLICT', '舊請求無法確認內容一致，請查詢原訂單')
     try:
         expected = content_code(checkout, row.checkout_fingerprint_version)
@@ -174,8 +174,8 @@ async def _checkout_rollback(db):
 
 
 async def _recover_checkout(db, request, identity, checkout):
-    # Start a new Transaction after rollback/invalidation. A healthy physical
-    # connection may be reused by the pool; the failed Transaction is not reused.
+    # Rollback 或捨棄失效連線後，重新開始 Transaction 查證結果。
+    # 連線池可以重用健康的實體連線，但不能繼續使用已失敗的 Transaction。
     try:
         async with async_sessionmaker(db.bind, expire_on_commit=False)() as recovery:
             await _checkout_utc(recovery)
@@ -201,6 +201,10 @@ def _mysql_error_number(exc):
 
 
 async def create_order_service(db, request, background_tasks, current_user, order):
+    """同一筆 Transaction 建單、寫入扣減證據、扣庫存並清除選取品項。
+
+    同鍵重送須先驗證內容；Commit 結果不明時另行查證，不直接宣稱建單失敗。
+    """
     _require_simulation()
     identity = SimpleNamespace(user_id=current_user.user_id, role_id=current_user.role_id)
     key = str(order.checkout_key)
@@ -221,7 +225,7 @@ async def create_order_service(db, request, background_tasks, current_user, orde
         if existing is not None:
             _verify_checkout_content(existing, order)
             result = await _checkout_detail(db, existing, True)
-            await db.rollback()  # Read-only replay; no second Commit or audit mutation.
+            await db.rollback()  # 重送只讀取原結果，不再次 Commit 或新增 Audit 異動。
             return result
         cart = (await db.execute(select(CartItem).options(lazyload(CartItem.product))
             .where(CartItem.user_id == actor.user_id, CartItem.cart_item_id.in_(selected))
@@ -258,8 +262,8 @@ async def create_order_service(db, request, background_tasks, current_user, orde
         except ValueError:
             raise checkout_error(503, 'CHECKOUT_RESULT_UNKNOWN', '結帳目前無法處理，請稍後再試') from None
         at = _now()
-        # Existing Orders timestamps have second precision. Return exactly what
-        # MySQL will store, including on the first response before a replay.
+        # 既有訂單時間只保存到秒；首次回應就使用 MySQL 實際會保存的精度，
+        # 避免同鍵重送時，同一張訂單卻出現不同時間。
         order_at = at.replace(microsecond=0)
         created = Orders(user_id=actor.user_id, seller_id=seller_id, buyer_username=actor.username,
             status='待出貨', total=total, checkout_key=key, checkout_fingerprint=fingerprint,
@@ -326,7 +330,7 @@ def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-# Lifecycle writes use current reads, never the query service's list snapshot.
+# 訂單狀態異動必須鎖定並讀取最新資料，不能沿用列表查詢的快照。
 from app.services.order_query_service import lock_actor, lines, pending, trusted_single, summary
 from app.schemas.orders import OrderStatus, SpecialCancelResult
 from functools import wraps
@@ -356,7 +360,7 @@ def lifecycle_error(status, code):
 
 
 async def _lifecycle_diagnostic(db, request, user_id, order_id):
-    # Independent transaction after rollback; never retain arbitrary exceptions/payloads.
+    # Rollback 後用獨立 Transaction 保存診斷；不保留原始例外或請求內容。
     try:
         factory = async_sessionmaker(db.bind, expire_on_commit=False)
         async with factory() as diagnostic:
@@ -371,8 +375,8 @@ async def _lifecycle_diagnostic(db, request, user_id, order_id):
 async def _rollback_lifecycle(db, request):
     rolled_back = await _checkout_rollback(db)
     if not rolled_back:
-        # Invalidation is best-effort. Do not silently label cleanup confirmed
-        # when the connection failed during rollback or invalidation.
+        # 捨棄連線也可能失敗；Rollback 或捨棄過程若斷線，
+        # 不可將交易清理標示為已確認完成。
         logging.getLogger(__name__).error('ORDER_LIFECYCLE_ROLLBACK_UNCONFIRMED request_id=%s',
             getattr(request.state, 'request_id', None))
     return rolled_back
@@ -438,13 +442,17 @@ async def _audit_order(db, request, actor, order, action, before, after, reason=
 
 
 async def return_order_stock(db, actor, order, items):
-    """Caller holds Order/application/items locks. No commit, no historical inference."""
+    """驗證扣減證據後退庫存；呼叫端須持有訂單、申請與明細鎖。
+
+    不自行 Commit，也不推測歷史扣減；由外層連同取消結果及 Audit 一起提交。
+    """
     _unshipped(order, items)
     if not items or any(not i.product_id or not i.seller_id or not 0 < i.quantity <= 2147483647 for i in items):
         raise lifecycle_error(409, 'STOCK_EVIDENCE_REQUIRED')
     movements = (await db.execute(select(StockMovement).where(StockMovement.order_id == order.order_id)
         .order_by(StockMovement.movement_id).with_for_update()
         .execution_options(populate_existing=True))).scalars().all()
+    # 必須逐筆對上 DEDUCT，且整單不能已有 RETURN；不能用目前庫存推測歷史扣減。
     deducts = {m.order_item_id: m for m in movements if m.kind == 'DEDUCT'}
     if (any(m.kind != 'DEDUCT' for m in movements) or len(deducts) != len(items)
             or len(movements) != len(items) or any(i.order_item_id not in deducts or
@@ -453,8 +461,8 @@ async def return_order_stock(db, actor, order, items):
         raise lifecycle_error(409, 'STOCK_EVIDENCE_REQUIRED')
     legacy = not (trusted_single(order, items) and order.checkout_fingerprint_version and order.buyer_username)
     if legacy and any(not m.evidence_ref or not m.evidence_ref.strip() for m in deducts.values()):
-        # Legacy reconciliation is a separately approved process. A ledger row
-        # alone must not erase its required approval/evidence trace.
+        # 舊資料補正需要另行核准；即使已有庫存紀錄，
+        # 仍必須保留並驗證其核准與證據來源。
         raise lifecycle_error(409, 'STOCK_EVIDENCE_REQUIRED')
     quantities = {}
     for item in items:
@@ -491,6 +499,7 @@ async def request_cancellation(db, request, current_user, order_id, data):
     _unshipped(order, items)
     if application is not None:
         raise lifecycle_error(409, 'CANCELLATION_PENDING')
+    # 申請只建立 pending，不改訂單或退庫存；須由交易另一方同意後才正式取消。
     application = OrderCancellation(order_id=order_id, requested_by=actor.user_id,
         reason=data.reason, status='pending', created_at=_now())
     db.add(application)
@@ -531,7 +540,7 @@ async def get_cancellations(db, request, current_user, order_id):
 
 @lifecycle_transaction
 async def review_cancellation(db, request, current_user, cancellation_id, data):
-    # Prelookup is only a hint. Current application and ownership are checked under locks.
+    # 預查只用來找到訂單；取得鎖後仍須重驗最新申請狀態與交易雙方身分。
     order_id = (await db.execute(select(OrderCancellation.order_id).where(
         OrderCancellation.cancellation_id == cancellation_id))).scalar_one_or_none()
     if order_id is None:
@@ -561,6 +570,7 @@ async def review_cancellation(db, request, current_user, cancellation_id, data):
     _unshipped(order, items)
     before = {'status': order.status, 'cancellation_status': application.status}
     if data.decision == 'approved':
+        # 拒絕只保存審核結果；同意才共用安全退庫存流程，並與結果及 Audit 一起提交。
         await return_order_stock(db, actor, order, items)
     application.status = data.decision
     application.reviewed_by, application.reviewed_at = actor.user_id, _now()
@@ -584,6 +594,7 @@ async def special_cancel(db, request, current_user, order_id, data):
     await return_order_stock(db, actor, order, items)
     if application is not None:
         application.status = 'closed_by_admin'
+        # 特殊取消是 Admin 結束待審流程，不冒充雙方同意，也不改寫原申請原因。
         application.closed_by, application.closed_at = actor.user_id, _now()
         application.closure_reason = data.reason
     await _audit_order(db, request, actor, order, 'SPECIAL_CANCEL', before,

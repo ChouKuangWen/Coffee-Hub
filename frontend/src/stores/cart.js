@@ -91,8 +91,8 @@ export const useCartStore = defineStore('cart', {
         apply(response?.data);
         this.serverTotal = this.items.length;
         if (refresh) {
-          // A product-detail POST may be the first cart operation after login.
-          // Its single-item response is not a complete cart snapshot.
+          // 商品詳情頁的加車可能是登入後第一次購物車操作。
+          // 回應只有單一品項，不能把它當成完整購物車，仍須重新載入其他品項。
           try {
             const { data } = await getCart();
             if (!this._current(generation, owner)) return { success: false, stale: true };

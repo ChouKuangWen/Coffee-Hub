@@ -1,6 +1,6 @@
-"""Actual InnoDB + TEMP Local restore. Physical-device probe is explicitly a
-test double: this suite does NOT certify different physical storage devices.
-No daily schemas, GCS, existing image directories, DROP or unencrypted dumps.
+"""使用真實 InnoDB 與暫存本機目錄還原。實體裝置驗證明確使用測試替身，
+因此本測試不構成真實異裝置驗收。
+不使用日常 Schema、GCS 或既有圖片目錄，不執行 DROP，也不留下未加密 Dump。
 """
 import asyncio
 from contextlib import asynccontextmanager
@@ -41,7 +41,7 @@ async def gate_scenario(env, monkeypatch):
             async with sessions() as db:
                 async with gate.admission(db):
                     await db.execute(text("UPDATE users SET username='drained-writer' WHERE user_id=3"))
-                    await db.commit()  # request lease outlives the business commit
+                    await db.commit()  # 請求的通行鎖必須持續到業務 Commit 之後。
                     entered.set()
                     await release.wait()
                     await db.execute(text("UPDATE users SET phone='final-write' WHERE user_id=3"))
@@ -76,8 +76,8 @@ async def gate_scenario(env, monkeypatch):
             assert state == ('recovery_required', owner)
             with pytest.raises(gate.MaintenanceUnavailable):
                 async with gate.admission(db): pass
-        # Fresh Sessions represent another Worker/restarted process. No local
-        # state can reopen it; only the owned explicit recovery verifies it.
+        # 用新 Session 代表另一個 Worker 或重啟後的程序；本機旗標不能解除封鎖，
+        # 只有持有正確操作身分的明確復原程序，完成驗證後才能開放。
         async def verified(): return True
         with pytest.raises(gate.MaintenanceUnavailable):
             await gate.recover(sessions, str(uuid4()), verified)
@@ -101,7 +101,7 @@ async def migration_scenario():
     engine, sessions = await database('coffeehub_maintenance_migration_')
     try:
         async with engine.begin() as conn:
-            # Exclude gate to exercise its actual additive DDL, not ORM create.
+            # 排除維護閘門資料表，以實際驗證新增 DDL，不以 ORM 建表取代。
             await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[t for t in Base.metadata.sorted_tables if t.name != 'maintenance_control']))
             await conn.execute(text('CREATE TABLE schema_migrations(version VARCHAR(100) PRIMARY KEY) ENGINE=InnoDB'))
             assert (await migration.migrate(conn))['missing']
@@ -155,14 +155,14 @@ async def backup_scenario(env, monkeypatch, tmp):
     async with setup(env) as (_, sessions):
         ids = await seed(sessions, count=3)
         async with sessions() as db:
-            # Not yet due at the real backup point; due at the controlled
-            # restore clock two days later. No mtime or fabricated terminal.
+            # 在實際備份時間點尚未到期，但兩天後受控的還原時間已到期；
+            # 不以 mtime 或補造的終止時間作為清理依據。
             await db.execute(text('UPDATE orders SET terminal_at=:at WHERE order_id=:id'),
                 {'at':datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(days=89),'id':ids[0]})
             await db.execute(text("UPDATE orders SET recipient_hold=1,recipient_hold_ref='approved-retention-hold' WHERE order_id=:id"),{'id':ids[1]})
             await db.commit()
         async with csrf_client(env.app) as client:
-            await login(client,3)  # real old session must be revoked on restore
+            await login(client,3)  # 還原時必須撤銷真實舊 Session。
             old_cookies=list(client.cookies.jar)
         scope = await prepare(env,sessions,source,monkeypatch)
         key = f'coffeehub-managed/test/backup-accept/10/{uuid4()}.png'
@@ -176,8 +176,8 @@ async def backup_scenario(env, monkeypatch, tmp):
                 width=1,height=1,state='ready'))
             await db.execute(text('UPDATE products SET main_image=:url WHERE product_id=10'),{'url':'/media/'+key})
             await db.commit()
-        # This injected hardware probe is deliberately NOT a physical-device
-        # acceptance result; all SQL, Docker identity, images and IO are real.
+        # 這裡注入的硬體驗證器只是測試替身，不構成實體裝置驗收；
+        # SQL、Docker 身分、圖片與檔案操作仍實際執行。
         def probe(path): return {'device':'test-destination' if Path(path)==dest else 'test-source','mount':'test-mount'}
         destination = {'root':str(dest),'device':probe(dest),'directory_id':[dest.stat().st_dev,dest.stat().st_ino]}
         def verify(*args,**kwargs): return verify_destination(*args,**kwargs,device_probe=probe)
@@ -189,7 +189,7 @@ async def backup_scenario(env, monkeypatch, tmp):
         encrypted=read_artifact(dest,manifest['backup_id']+'.chbackup')
         assert b'fictional' not in encrypted and b'CREATE TABLE' not in encrypted
         package=decrypt_package(encrypted,encryption_key)
-        # An independent, fresh DB on the approved isolated InnoDB server.
+        # 在已核准的隔離 InnoDB 伺服器建立獨立全新資料庫。
         engine2,sessions2=await database('coffeehub_restore_p5_')
         target=dict(scope, image_root=str(restored), isolated=True)
         async def target_check(actual_sessions, approved_target, original):
@@ -231,9 +231,9 @@ async def backup_scenario(env, monkeypatch, tmp):
                     for cookie in old_cookies: old_client.cookies.jar.set_cookie(cookie)
                     assert (await old_client.get('/auth/me')).status_code==401
                     assert (await old_client.post('/auth/refresh-token')).status_code==401
-                # Model a version number reused after restoring an older DB.
-                # Validly signed test credentials with the CURRENT version must
-                # still fail because their original sid is revoked.
+                # 模擬還原舊資料庫後，token_version 與舊憑證版本再次相同。
+                # 即使測試憑證簽章有效且版本等於目前值，
+                # 仍須因原 sid 已撤銷而遭拒。
                 async with sessions2() as db:
                     current_version=(await db.execute(text('SELECT token_version FROM users WHERE user_id=3'))).scalar_one()
                 old_access=next(c.value for c in old_cookies if c.name=='access_token')
@@ -246,7 +246,7 @@ async def backup_scenario(env, monkeypatch, tmp):
             finally:
                 env.app.dependency_overrides.clear();env.app.dependency_overrides.update(previous)
         finally: await engine2.dispose()
-        # Wrong device never falls back, at most three fully checked attempts.
+        # 裝置身分不符時不能改存其他位置；最多嘗試三次，每次都完整驗證。
         events.clear()
         destination['device']={'device':'wrong','mount':'test-mount'}
         with pytest.raises(BackupError,match='DESTINATION_IDENTITY'):

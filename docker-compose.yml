@@ -70,13 +70,13 @@ services:
       - member-net
 
 # --------------------
-# Volume
+# 持久化資料 Volume
 # --------------------
 volumes:
   mysql-data:
 
 # --------------------
-# Network
+# 容器網路
 # --------------------
 networks:
   member-net:

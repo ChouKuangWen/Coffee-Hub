@@ -13,7 +13,7 @@ const api = axios.create({
   withCredentials: true, // 讓瀏覽器自動帶 Cookie
 })
 
-// CSRF token is fetched from the API response; its HttpOnly cookie stays browser-managed.
+// CSRF Token 從 API 回應取得；HttpOnly Cookie 仍由瀏覽器管理，前端不直接讀取。
 let csrfPending;
 async function csrfToken() {
   if (!csrfPending) {

@@ -42,9 +42,9 @@ def isolated_app():
         users = importlib.import_module("app.services.user_service")
         deps = importlib.import_module("app.dependencies")
         token = importlib.import_module("app.core.jwt")
-        # These pre-maintenance tests deliberately use mocked DB Sessions. Real
-        # barrier behavior is exercised by the dedicated InnoDB tests, which
-        # restore this original callable. Production has no bypass setting.
+        # 這些維護功能加入前的測試刻意使用 Mock 資料庫 Session。
+        # 真實屏障行為由專用 InnoDB 測試驗證，並在該處還原原始函式；
+        # 正式程式沒有可繞過檢查的設定。
         from contextlib import asynccontextmanager
         maintenance = importlib.import_module('app.services.maintenance_service')
         real_admission = maintenance.admission
@@ -262,7 +262,7 @@ def test_application_health_in_isolated_environment(context):
 
 
 def csrf_client(app):
-    """Existing integration regression clients send signed CSRF credentials on writes."""
+    """既有整合回歸客戶端在寫入請求中提供已簽章的 CSRF 憑證。"""
     import httpx
     from app.core.browser_security import new_csrf
 

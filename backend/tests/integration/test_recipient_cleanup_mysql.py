@@ -1,4 +1,4 @@
-"""Fresh InnoDB schemas only; no operating data, GCS or destructive bootstrap."""
+"""只使用全新 InnoDB Schema；不接觸日常資料、GCS 或破壞性初始化。"""
 import asyncio
 from datetime import datetime, timedelta
 import importlib.util
@@ -77,8 +77,8 @@ async def history_scenario(env, monkeypatch):
         assert await state(sessions) == before
         assert (await clean(sessions))['candidates'] == 1
         assert await state(sessions) == before
-        # Every role sees expired without any GET cleanup write, even when an
-        # injected Audit failure prevents the maintenance from committing.
+        # 即使注入 Audit 故障使清理無法 Commit，所有角色仍只能看到 expired，
+        # 一般 GET 不為此執行收件資料清理。
         monkeypatch.setattr(query, 'now', lambda: AT)
         async with csrf_client(env.app) as buyer, csrf_client(env.app) as seller, csrf_client(env.app) as admin:
             await login(buyer, 3); await login(seller, 2); await login(admin)
@@ -89,7 +89,7 @@ async def history_scenario(env, monkeypatch):
             async with sessions() as db:
                 row = await db.get(Orders, oid)
                 assert row.recipient_name and row.recipient_cleared_at is None
-        # Execute the actual CLI runner, default dry-run and explicit apply.
+        # 實際執行 CLI，驗證預設 dry-run 與明確 apply。
         spec = importlib.util.spec_from_file_location('cleanup_cli_mysql', Path('scripts/cleanup_recipients.py'))
         cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
         monkeypatch.setenv('APP_ENV', 'test')
@@ -115,7 +115,7 @@ async def history_scenario(env, monkeypatch):
                     await cli.run(args)
             async with sessions() as db:
                 assert (await db.get(Orders, oid)).recipient_cleared_at is None
-        # Controlled clock for the CLI's shared Service, without changing its DB.
+        # 只控制 CLI 共用 Service 的時間，不替換其資料庫。
         import app.services.recipient_cleanup_service as service
         original = service.cleanup_recipients
         async def controlled(*a, **kw):
@@ -141,7 +141,7 @@ async def history_scenario(env, monkeypatch):
         assert audit[0].expires_at.year == audit[0].created_at.year + 3
         assert 'fictional' not in str(audit)
         assert (await clean(sessions, dry_run=False))['cleared'] == 0
-        # Bounded cursor progresses past invalid legacy rows, never fills in time.
+        # 受限游標須能越過無效舊單繼續前進，不自行補入時間。
         async with sessions() as db:
             invalid = [Orders(total=1, status='已完成', created_at=datetime(2025,1,1),
                 recipient_name='fictional old') for _ in range(105)]
@@ -239,7 +239,7 @@ async def cursor_scenario(env, monkeypatch):
         assert preview['scanned'] == 1000 and preview['next_after_id'] == 0 and preview['cleared'] == 0
         first = await page(0)
         assert first['scanned'] == 1000 and first['cleared'] == 0 and first['next_after_id'] == 1000
-        # Concurrent insert does not extend the approved range or keep the run alive.
+        # 並行新增不能擴大核准範圍，也不能讓本次作業無限延長。
         async with sessions() as db:
             outside = Orders(total=1,status='已完成',created_at=datetime(2025,1,1),
                 terminal_at=datetime(2026,1,1),recipient_name='fictional outside')
@@ -257,7 +257,7 @@ async def cursor_scenario(env, monkeypatch):
             rows = (await db.execute(text('SELECT order_id,recipient_cleared_at FROM orders ORDER BY order_id'))).all()
             assert all(stamp is None for oid,stamp in rows if oid <= 1000 or oid == outside_id)
             assert all(stamp == AT for oid,stamp in rows if 1000 < oid <= ceiling)
-        # Exercise real CLI cursor serialization/resumption, not just the helper.
+        # 實際驗證 CLI 游標序列化與接續，不只測輔助函式。
         spec = importlib.util.spec_from_file_location('cleanup_cursor_cli', Path('scripts/cleanup_recipients.py'))
         cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
         async with sessions() as db:
@@ -294,7 +294,7 @@ async def race_scenario(env, monkeypatch):
         async with sessions() as db:
             audits = (await db.execute(text("SELECT target_id FROM audit_logs WHERE action='RECIPIENT_CLEANUP'"))).scalars().all()
             assert len(audits) == len(set(audits)) == 5
-            # New isolated rows for hold/state and InnoDB lock errors.
+            # 另建隔離資料，測試保全、狀態與 InnoDB 鎖錯誤。
             rows = [Orders(total=1, status='已完成', created_at=datetime(2025,1,1), terminal_at=datetime(2026,1,1),
                 recipient_name='fictional', recipient_phone='0', recipient_address='fictional') for _ in range(2)]
             db.add_all(rows); await db.commit(); rids = [r.order_id for r in rows]
@@ -323,8 +323,8 @@ async def race_scenario(env, monkeypatch):
             async with sessions() as db:
                 row = await db.get(Orders, oid)
                 assert row.recipient_name == 'fictional' and row.recipient_cleared_at is None
-        # Real unhold/cleanup wait: the current read sees the committed release,
-        # but still uses the original terminal time rather than a new 90 days.
+        # 實際讓解除保全與清理互相等待；最新讀取須看見已 Commit 的解除保全，
+        # 但仍從原終止時間起算，不能重新再等 90 天。
         async with sessions() as releaser:
             blocker_id = (await releaser.execute(text('SELECT CONNECTION_ID()'))).scalar_one()
             await releaser.execute(text('UPDATE orders SET recipient_hold=0,recipient_hold_ref=NULL WHERE order_id=:id'), {'id': rids[0]})
@@ -332,8 +332,8 @@ async def race_scenario(env, monkeypatch):
             await wait_blocker(blocker_id)
             await releaser.commit()
             assert (await asyncio.wait_for(task, 10))['cleared'] == 1
-        # A protected GET waits for in-flight cleanup and cannot return the old
-        # recipient from its earlier authentication snapshot.
+        # 受保護 GET 等待進行中的清理完成後，不能從先前認證快照，
+        # 讀出已過期的舊收件資料。
         async with sessions() as db:
             row = Orders(user_id=3,seller_id=2,total=1,status='已完成',created_at=datetime(2025,1,1),
                 terminal_at=datetime(2026,1,1),recipient_name='fictional concurrent',
@@ -387,7 +387,7 @@ async def race_scenario(env, monkeypatch):
                 ballast_ids = [row.order_id for row in ballast]
             before = await state(sessions)
             async with sessions() as blocker:
-                # Heavier test-only transaction makes cleanup the InnoDB victim.
+                # 讓測試用阻擋 Transaction 較大，促使 InnoDB 選清理作為犧牲者。
                 for oid in ballast_ids:
                     await blocker.execute(text('UPDATE orders SET recipient_hold=1 WHERE order_id=:id'), {'id':oid})
                 await blocker.execute(select(Orders).where(Orders.order_id == high).with_for_update())

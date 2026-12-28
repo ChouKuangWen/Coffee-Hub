@@ -27,7 +27,7 @@ from app.services.audit_retention import inventory_entry
 async def inspect_rows(conn, *, after_id=0, limit=100):
     if after_id < 0 or not 1 <= limit <= 100:
         raise ValueError('INVALID_INVENTORY_RANGE')
-    # Enforce database-level read-only transactions, independent of URL user.
+    # 由資料庫強制唯讀 Transaction，不只依賴連線帳號的設定。
     await conn.execute(text('SET SESSION TRANSACTION READ ONLY'))
     if (await conn.execute(text('SELECT @@session.transaction_read_only'))).scalar_one() != 1:
         raise ValueError('READ_ONLY_TRANSACTION_REQUIRED')
@@ -69,7 +69,7 @@ def main():
     try:
         result = asyncio.run(run(args))
     except Exception:
-        # Never print a URL, credentials, driver exception or arbitrary payload.
+        # 不印出連線 URL、憑證、驅動程式例外或任意請求內容。
         print(json.dumps({'error': 'AUDIT_INVENTORY_FAILED', 'dry_run': True}), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -1,5 +1,5 @@
-"""Established encryption-library use, private TEMP IO and policy boundaries.
-Hardware probes are test doubles, never evidence of physical disk separation.
+"""驗證既有加密套件、私有暫存檔操作與政策邊界。
+硬體驗證使用替身，不構成來源與備份位於不同實體磁碟的證據。
 """
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -138,8 +138,8 @@ def test_retention_authenticated_age_hold_conflict_unknown_and_safe_deletion(iso
     from app.services import backup_retention as retention
     from app.core.backup_storage import encrypt_package,publish,BackupError
     from cryptography.fernet import Fernet
-    # The unit isolates retention from database schema checks. Actual schema is
-    # exercised by the encrypted MySQL restore integration test.
+    # 單元測試將保存政策與資料庫結構驗證分開；
+    # 實際 Schema 由加密 MySQL 還原整合測試驗證。
     from unittest.mock import patch
     root=tmp_path/'private';root.mkdir(mode=0o700)
     key=Fernet.generate_key();at=datetime.now(timezone.utc)

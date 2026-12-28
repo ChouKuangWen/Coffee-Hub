@@ -89,8 +89,8 @@ async def _scenario(env, monkeypatch):
             upgrade=importlib.util.module_from_spec(spec);spec.loader.exec_module(upgrade)
             await upgrade.migrate(conn, apply=True)
             await conn.run_sync(Users.metadata.create_all)
-            # Runtime uses the current lifecycle model; retain legacy 001/002
-            # assertions above, then apply its additive successor before API tests.
+            # 執行時使用目前生命週期 Model；先保留上方 Migration 001／002 的檢查，
+            # 再套用後續增量結構，才進行 API 測試。
             from tests.integration.test_cancellation_mysql import migration as cancellation_migration
             await cancellation_migration().migrate(conn, apply=True)
         # 新建與升級後交易欄位、冪等索引及快照外鍵一致。
@@ -228,12 +228,12 @@ async def _scenario(env, monkeypatch):
             async with sessions() as db:
                 assert (await db.get(Orders,other_order['order_id'])).user_id == identities['buyer2']['user_id']
             check(await a.post('/orders/', json=payload(c1)), 409)
-            # API-22 hides inaccessible orders with RESOURCE_NOT_FOUND.
+            # API-22 對無權存取的訂單回 RESOURCE_NOT_FOUND，避免揭露存在與否。
             check(await b.get(f'/orders/{order_id}'), 404)
             details = check(await a.get(f'/order_items/by_order/{order_id}'))['items']
             assert len(details) == 2 and sum(Decimal(i['subtotal']) for i in details) == Decimal('34.75')
-            # Preserve old mixed-Seller read isolation with historical fixtures;
-            # the current creation API must reject mixed-Seller checkout.
+            # 用歷史 Fixture 保留舊混合 Seller 訂單的查閱隔離測試；
+            # 目前建單 API 則必須拒絕混合 Seller 結帳。
             async with sessions() as db:
                 historical=Orders(user_id=identities['buyer1']['user_id'],total=Decimal('34.75'))
                 db.add(historical);await db.flush()
@@ -246,8 +246,8 @@ async def _scenario(env, monkeypatch):
             for seller, name, own_p in [(s1, 'seller1', p1), (s2, 'seller2', p2)]:
                 sales = check(await seller.get('/orders/seller'))['items']
                 sales_order = next(order for order in sales if order['order_id'] == historical_id)
-                # Single-Seller summaries now have total; only legacy sales
-                # views must exclude the whole mixed-order amount.
+                # 單一 Seller 摘要現在包含 total；只有舊混合單的銷售檢視，
+                # 必須排除整張訂單金額。
                 assert 'total' not in sales_order and 'user_id' not in sales_order
                 assert check(await seller.get(f'/orders/{historical_id}?sales=true')) == sales_order
                 own = check(await seller.get(f'/order_items/by_order/{historical_id}?sales=true'))['items']
@@ -257,7 +257,7 @@ async def _scenario(env, monkeypatch):
                 check(await seller.get(f"/order_items/{other_item['order_item_id']}"), 404)
             check(await a.patch(f"/order_items/{details[0]['order_item_id']}", json={"order_id": order_id, "product_id": p2['product_id'], "quantity": 1, "price": "1"}), 409)
             check(await admin.delete(f'/orders/{order_id}'), 409)
-            # API-26 accepts shipping/completion only; cancellation is not a status PATCH input.
+            # API-26 只接受出貨或完成，不能透過狀態 PATCH 取消訂單。
             check(await a.patch(f'/orders/{order_id}/status', json={'status': '已取消'}), 422)
             check(await s1.patch(f"/products/{p1['product_id']}", json={'name': 'renamed', 'price': '99.00'}))
             check(await s1.delete(f"/products/{p1['product_id']}"), 204)

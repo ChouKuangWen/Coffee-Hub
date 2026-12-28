@@ -1,4 +1,4 @@
-"""Real isolated MySQL readiness and Host preflight; no production scheduling."""
+"""以真實隔離 MySQL 驗證 Ready 與 Host 預檢，不安裝正式排程。"""
 import asyncio
 from datetime import datetime, timedelta, timezone
 import importlib.util
@@ -103,8 +103,8 @@ async def host_scenario(env,tmp,monkeypatch):
         monkeypatch.setenv('COFFEEHUB_BACKUP_APPROVED_SCOPE',json.dumps({'source':source}))
         approved={'environment':'test','compose_project':source['compose_project']}
         await host.verify_scope(approved)
-        # Real Windows entry point, real source identity and existing recipient
-        # service in preview mode. No scheduler registration or actual deletion.
+        # 使用實際 Windows 入口、真實來源身分與既有收件清理 Service 的預覽模式，
+        # 不註冊排程，也不實際刪除。
         if os.name=='nt':
             records=tmp/'host-records';records.mkdir(mode=0o700)
             at=datetime.now(timezone.utc)-timedelta(seconds=1)

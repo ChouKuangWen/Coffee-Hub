@@ -1,7 +1,7 @@
-"""Phase 5 Audit tests: fresh unique schemas in an explicitly isolated MySQL8.
+"""Phase 5 Audit 測試：只在明確隔離的 MySQL 8 中建立全新、唯一的 Schema。
 
-No database drops, legacy reclassification, production credentials or GCS calls.
-Faults still run the real Service/Router and inspect committed InnoDB state.
+不刪除資料庫、不重分類舊紀錄、不使用正式憑證，也不呼叫 GCS。
+故障測試仍執行實際 Service 與 Router，並檢查 Commit 後的 InnoDB 資料。
 """
 import asyncio
 from contextlib import asynccontextmanager
@@ -102,7 +102,7 @@ async def read_scenario(env, monkeypatch):
                     'since':'2040-01-01T00:00:00Z','until':'2000-01-01T00:00:00Z'}.items():
                 filtered=(await admin.get('/audit-logs',params={key:value})).json()
                 assert filtered['total']==0 and filtered['items']==[]
-            # The query response does not reread its newly committed Audit.
+            # 查詢回應不再次讀取剛 Commit 的本次查閱 Audit。
             before_count=len(await snapshot(sessions));out=(await admin.get('/audit-logs',params={'page':100,'limit':1})).json()
             assert out['items']==[] and out['total']==before_count
             out=(await admin.get('/audit-logs',params={'category':"' OR 1=1 --"})).json()
@@ -111,7 +111,7 @@ async def read_scenario(env, monkeypatch):
                     {'since':'2025-01-01T00:00:00Z','until':'2024-01-01T00:00:00Z'}):
                 r=await admin.get('/audit-logs',params=params);assert r.status_code==422 and r.json()['code']=='INVALID_INPUT'
             assert (await admin.request('GET','/audit-logs',json={})).status_code==422
-            # Real INSERT constraints and actual flush/Commit/rollback failures.
+            # 驗證真實 INSERT 約束，以及實際 flush、Commit、Rollback 失敗。
             original=audit.record_required_action
             for fault in ('insert','flush','commit','rollback'):
                 before=await snapshot(sessions)
@@ -200,7 +200,7 @@ async def cleanup_scenario(env,monkeypatch):
             r=await admin.post('/audit-logs/cleanup',json={});assert r.status_code==200,r.text
             assert r.json()=={'dry_run':True,'candidates':3,'deleted':0}
             after=await snapshot(sessions);assert all(row in after for row in before)
-            # Inventory is DB-enforced read-only and contains no raw business JSON.
+            # 盤點連線由資料庫強制唯讀，輸出不包含原始業務 JSON。
             spec=importlib.util.spec_from_file_location('audit_inventory',Path('scripts/audit_retention_inventory.py'))
             inventory=importlib.util.module_from_spec(spec);spec.loader.exec_module(inventory)
             before=await snapshot(sessions)
@@ -218,8 +218,8 @@ async def cleanup_scenario(env,monkeypatch):
                 from sqlalchemy.exc import DBAPIError
                 with pytest.raises(DBAPIError):await conn.execute(text('UPDATE audit_logs SET is_held=0'))
                 await conn.rollback()
-                # This is only the inventory connection; return it to read/write
-                # before pooling. The CLI disposes its engine instead.
+                # 這條連線只用於盤點，還回連線池前須恢復可讀寫設定；
+                # CLI 則直接關閉引擎，不將此設定留給後續操作。
                 await conn.execute(text('SET SESSION TRANSACTION READ WRITE'));await conn.rollback()
             assert await snapshot(sessions)==before
             monkeypatch.setattr(settings,'AUDIT_DELETE_ENABLED',True,raising=False)
@@ -277,7 +277,7 @@ async def race_scenario(env,monkeypatch):
                 row=AuditLog(category='AUTH',action='LOGIN_FAILED',retention_class='SECURITY',
                     created_at=at-timedelta(days=90),expires_at=at,is_held=False)
                 db.add(row);await db.commit();rid=row.id
-            # Hold is committed while the cleanup waits for that exact row lock.
+            # 清理等待同一筆資料的鎖時，另一筆 Transaction 先 Commit 保全設定。
             original=audit.lock_admin;ready=asyncio.Event()
             async def locked(*args,**kwargs):
                 await original(*args,**kwargs);ready.set()
@@ -301,9 +301,9 @@ async def race_scenario(env,monkeypatch):
                     await blocker.commit();r=await asyncio.wait_for(task,10)
             assert r.status_code==200 and r.json()['deleted']==0,r.text
             async with sessions() as db:assert (await db.get(AuditLog,rid)).is_held
-            # An uncommitted release must not be interpreted as permission to
-            # delete. A later request may use the committed release after its
-            # own current-read revalidation.
+            # 尚未 Commit 的解除保全不能被視為刪除授權。
+            # 後續請求必須等解除保全已 Commit，
+            # 並在自己的鎖定讀取中重驗後，才能使用該結果。
             async with sessions() as releaser:
                 await releaser.execute(text('UPDATE audit_logs SET is_held=0 WHERE id=:id'), {'id': rid})
                 r = await asyncio.wait_for(admin.post('/audit-logs/cleanup', json={'dry_run': False}), 10)
@@ -311,7 +311,7 @@ async def race_scenario(env,monkeypatch):
                 await releaser.commit()
             r = await admin.post('/audit-logs/cleanup', json={'dry_run': False})
             assert r.status_code == 200 and r.json()['deleted'] == 1
-            # Pause after dependency auth but before the locked Admin recheck.
+            # 暫停在相依項目完成認證後、取得鎖重驗 Admin 前。
             ready=asyncio.Event();proceed=asyncio.Event()
             async def paused(*args,**kwargs):
                 ready.set();await proceed.wait();return await original(*args,**kwargs)
@@ -325,7 +325,7 @@ async def race_scenario(env,monkeypatch):
             assert r.status_code==403 and 'items'not in r.json()
             async with sessions() as db:
                 await db.execute(text('UPDATE users SET is_active=1 WHERE user_id=1'));await db.commit()
-            # Revocation without a version change must also be seen after locks.
+            # 即使 token_version 不變，鎖定後仍須看見 Session 已撤銷。
             ready=asyncio.Event();proceed=asyncio.Event()
             with monkeypatch.context() as patch:
                 patch.setattr(audit,'lock_admin',paused)
@@ -353,8 +353,8 @@ async def cleanup_review_scenario(env, monkeypatch):
             await login(admin)
             await login(other, 4)
             async with sessions() as db:
-                # More than one scan page of plausible but untrusted legacy
-                # deadlines must neither authorize deletion nor starve later rows.
+                # 建立超過一頁、看似合理但不可信的舊期限，
+                # 確認它們既不能授權刪除，也不會阻擋後續有效紀錄。
                 legacy = [AuditLog(category='UNKNOWN', action='UNKNOWN', retention_class='SECURITY',
                     created_at=at-timedelta(days=100), expires_at=at-timedelta(days=1)) for _ in range(101)]
                 db.add_all(legacy)
@@ -369,8 +369,8 @@ async def cleanup_review_scenario(env, monkeypatch):
             assert r.json() == {'dry_run': True, 'candidates': 1, 'deleted': 0}, r.text
             after = await snapshot(sessions)
             assert all(row in after for row in before)
-            # Different Admin Users locks, shared Audit rows: actual concurrent
-            # requests must recheck current rows and never double-count deletion.
+            # 不同 Admin 各持有自己的 Users 鎖，但同時處理相同 Audit；
+            # 真實並行請求必須重驗最新資料，不能重複計算刪除數量。
             responses = await asyncio.gather(
                 admin.post('/audit-logs/cleanup', json={'dry_run': False, 'limit': 2}),
                 other.post('/audit-logs/cleanup', json={'dry_run': False, 'limit': 2}),
@@ -381,8 +381,8 @@ async def cleanup_review_scenario(env, monkeypatch):
             assert len(responses[2].json()['items']) == 25
             remaining = {row[0] for row in await snapshot(sessions)}
             assert legacy_ids <= remaining and not valid_ids & remaining
-            # A previously held row becomes eligible only after a committed
-            # release; a real lock timeout must roll back the cleanup Audit too.
+            # 受保全紀錄須等解除保全已 Commit，才可能符合清理條件；
+            # 真實 Lock Timeout 也必須一併 Rollback 本次清理 Audit。
             async with sessions() as db:
                 row = AuditLog(category='AUTH', action='LOGIN_FAILED', retention_class='SECURITY',
                     created_at=at-timedelta(days=90), expires_at=at, is_held=True)
@@ -405,9 +405,9 @@ async def cleanup_review_scenario(env, monkeypatch):
                 assert await snapshot(sessions) == before
                 await blocker.rollback()
             assert (await admin.post('/audit-logs/cleanup', json={'dry_run': False})).json()['deleted'] == 1
-            # Build a real InnoDB cycle: cleanup owns the lower Audit row and
-            # waits for the upper one; a heavier blocker then requests the lower
-            # row. InnoDB rolls back the smaller cleanup transaction (1213).
+            # 建立真實 InnoDB 鎖循環：清理先鎖住較小 ID，並等待較大 ID；
+            # 較大的阻擋 Transaction 再要求較小 ID 的鎖，
+            # 讓 InnoDB 選擇較小的清理 Transaction 作為 Deadlock 犧牲者，回報 1213。
             async with sessions() as db:
                 cycle = [AuditLog(category='AUTH', action='LOGIN_FAILED', retention_class='SECURITY',
                     created_at=at-timedelta(days=90), expires_at=at) for _ in range(2)]
@@ -421,8 +421,8 @@ async def cleanup_review_scenario(env, monkeypatch):
             event.listen(engine.sync_engine, 'handle_error', db_error)
             try:
                 async with sessions() as blocker:
-                    # Exact PK locks avoid next-key gaps covering the lower
-                    # cycle row before cleanup can acquire it.
+                    # 使用精確 PK 鎖，避免 next-key 間隙鎖提早涵蓋較小 ID，
+                    # 使清理尚未取得鎖就被擋住，無法建立預期的循環。
                     for legacy_id in sorted(legacy_ids):
                         await blocker.execute(text('UPDATE audit_logs SET status=\'FAIL\' WHERE id=:id'),
                             {'id': legacy_id})
@@ -447,8 +447,8 @@ async def cleanup_review_scenario(env, monkeypatch):
                 assert r.json()['code'] == 'AUDIT_UNAVAILABLE' and await snapshot(sessions) == before
             finally:
                 event.remove(engine.sync_engine, 'handle_error', db_error)
-            # Kill the actual connection after the required Audit was flushed.
-            # No mocked Commit substitutes for the database connection failure.
+            # 必要 Audit 已 flush 後，終止本次實體資料庫連線。
+            # 使用真實連線故障，不以 Mock Commit 取代。
             write = audit.record_required_action
             async def disconnected(db, *args, **kwargs):
                 await write(db, *args, **kwargs)

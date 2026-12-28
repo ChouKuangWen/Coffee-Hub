@@ -12,8 +12,8 @@ from tests.unit.test_account_permissions import isolated_app
 
 @pytest.fixture(autouse=True)
 def retention_helpers(isolated_app):
-    # Import app modules within the existing isolated fixture, not at pytest
-    # collection: retained parent packages would otherwise cache stale ORM types.
+    # 在既有隔離 Fixture 內才匯入 app 模組，不在 pytest 收集測試時匯入；
+    # 否則殘留的父套件可能快取過期 ORM 類別。
     global retention, cleanup_eligible, inventory_entry
     from app.services.audit_retention import retention, cleanup_eligible, inventory_entry
 

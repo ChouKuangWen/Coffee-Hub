@@ -148,7 +148,7 @@ def test_write_cleanup_failure_is_safe_and_diagnosed(lifecycle, monkeypatch, cap
 
 
 def test_failed_diagnostic_only_logs_controlled_trace(lifecycle, monkeypatch, caplog):
-    # Factory construction is synchronous; fail without opening a connection.
+    # Session Factory 建立是同步操作；測試在開啟連線前就使它失敗。
     from unittest.mock import Mock
     lifecycle.db.bind = object()
     factory = Mock(side_effect=RuntimeError('private payload'))

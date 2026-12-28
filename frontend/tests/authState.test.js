@@ -6,7 +6,7 @@ import { useCheckout } from '../src/composables/useCheckout.js';
 import axios, { AxiosError } from 'axios';
 import { installAuthRefresh } from '../src/authRefresh.js';
 
-// Load the actual store with API/cart transport doubles; keep Pinia actions intact.
+// 載入實際 Store，只替換 API 與購物車傳輸層；保留原本 Pinia Actions。
 const source = (await readFile(new URL('../src/stores/auth.js', import.meta.url), 'utf8'))
   .replace("from 'pinia'", `from '${import.meta.resolve('pinia')}'`)
   .replace("from '../utils/checkoutAttempt.js'", `from '${import.meta.resolve('../src/utils/checkoutAttempt.js')}'`)

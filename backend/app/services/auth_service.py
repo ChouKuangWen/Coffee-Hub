@@ -52,7 +52,8 @@ async def service_register_user(db: AsyncSession, request: Request, background_t
 
     return {"message": "註冊成功"}
 
-# 登入與刷新都鎖定會員列，與審核／停用序列化，避免簽發出跨越撤銷時點的會話。
+# 登入與 Refresh 都先鎖定會員資料，讓它們與角色審核、停用依序完成。
+# 避免檢查通過後帳號已被撤銷，卻仍簽發可用的 Session。
 async def service_login_user(db: AsyncSession, request: Request, background_tasks: BackgroundTasks, username: str, password: str, *, admin_entry: bool = False):
     from uuid import uuid4
     try:
@@ -95,7 +96,7 @@ async def service_refresh_token(db: AsyncSession, request: Request, background_t
         user = result.scalars().first()
         if not user or not user.is_active or user.role_id not in (1, 2, 3) or payload["version"] != user.token_version:
             raise HTTPException(status_code=401, detail="會話已撤銷或帳號已停用")
-        # 取得會員鎖後再以 current read 檢查會話，避免登出與更新的競爭。
+        # 取得會員鎖後，再鎖定並讀取最新 Session，避免沿用登出前的舊狀態。
         from app.models.refresh_token import RefreshToken
         result = await db.execute(select(RefreshToken).where(RefreshToken.jti == payload["sid"])
                                   .with_for_update().execution_options(populate_existing=True))

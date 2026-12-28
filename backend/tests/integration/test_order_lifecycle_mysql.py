@@ -16,8 +16,8 @@ from tests.unit.test_account_permissions import isolated_app, csrf_client
 
 @pytest.mark.skipif(not os.getenv("COFFEEHUB_TEST_MYSQL_URL"), reason="未指定獨立測試 MySQL")
 def test_order_lifecycle_predecessor_migration_mysql(isolated_app, monkeypatch):
-    # Current lifecycle contracts are exercised in test_cancellation_mysql.py.
-    # Preserve the historical migration 003 compatibility assertions here.
+    # 目前生命週期契約由 test_cancellation_mysql.py 驗證，
+    # 這裡保留歷史 Migration 003 的相容性檢查。
     asyncio.run(_scenario(isolated_app, monkeypatch))
 
 

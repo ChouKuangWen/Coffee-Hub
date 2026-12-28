@@ -1,4 +1,4 @@
-"""Read-only dependency probes. Details stay private; no business writes."""
+"""唯讀檢查相依服務，不執行業務寫入，也不對外揭露內部細節。"""
 import asyncio
 import os
 from contextlib import ExitStack
@@ -19,7 +19,7 @@ async def database_ready(db):
     if not required.issubset(actual) or any(engines.get(table.name)!='InnoDB' for table in Base.metadata.tables.values()):
         raise ValueError('SCHEMA_NOT_READY')
     await gate_ready(db)
-    # Probe required columns without loading personal data.
+    # 只確認必要欄位可查詢，不載入個資。
     for query in (
         'SELECT storage_backend,storage_scope,cleanup_after FROM image_assets LIMIT 0',
         'SELECT recipient_cleared_at,terminal_at FROM orders LIMIT 0',
@@ -40,8 +40,8 @@ def storage_ready():
     backend, scope, bucket, environment, prefix, local = _storage()
     if backend == 'local':
         from app.core.local_image_storage import _windows_handle, _windows_close
-        # Image roots may be read by Nginx; backup-only 0700 rules do not apply.
-        # Pin every existing directory and never create a probe image.
+        # 圖片目錄也需要讓 Nginx 讀取，不能直接套用備份目錄專用的 0700 權限。
+        # 檢查時保留各層目錄的 Handle 或描述符，不建立測試圖片。
         with ExitStack() as stack:
             root = local.root
             if not os.access(root, os.R_OK | os.W_OK | os.X_OK):
@@ -72,8 +72,8 @@ async def ready(db):
     try:
         await asyncio.wait_for(database_ready(db), timeout=4)
         await asyncio.wait_for(asyncio.to_thread(storage_ready), timeout=4)
-        # End the read-only REPEATABLE READ view before the final gate check.
-        # Storage probes may take time while another Worker enters maintenance.
+        # 儲存檢查期間，其他 Worker 可能已進入維護。
+        # 先結束唯讀快照，再重新查詢維護狀態，避免沿用檢查前的舊值。
         await asyncio.wait_for(db.rollback(), timeout=4)
         await asyncio.wait_for(gate_ready(db), timeout=4)
         return True

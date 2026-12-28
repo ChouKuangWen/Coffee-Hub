@@ -3,24 +3,19 @@ import logging
 import sys
 import json
 
-# 自訂 JSON formatter（讓 log 可被 ELK / GCP parsing）
+# 將紀錄統一整理為 JSON，方便 ELK 或 GCP 日誌服務解析。
 class JsonFormatter(logging.Formatter):
     def format(self, record):
-        """
-        將 log record 轉為 JSON 格式（structured logging）
-        好處：
-        - 可被 logging 系統解析（ELK / Cloud Logging）
-        - 可以用 key 查詢（例如 request_id）
-        """
+        """將日誌紀錄整理為結構化 JSON，供 ELK 或 Cloud Logging 解析，並依 request_id 等欄位查詢。"""
 
         log_record = {
             "time": self.formatTime(record),     # 時間
-            "level": record.levelname,           # INFO / ERROR
+            "level": record.levelname,           # 記錄層級：INFO 或 ERROR。
             "logger": record.name,               # logger 名稱（app.system / app.biz）
             "message": record.msg,               # 原始訊息
         }
 
-        # 如果 message 本身是 dict（推薦用法），就 merge 進去
+        # 若訊息本身是 dict，就將欄位合併到這筆 JSON 紀錄。
         if isinstance(record.msg, dict):
             log_record.update(record.msg)
 
@@ -28,13 +23,9 @@ class JsonFormatter(logging.Formatter):
 
 
 def setup_app_logging():
-    """
-    初始化整個應用程式的 logging 設定
+    """初始化應用程式的日誌設定。
 
-    設計重點：
-    - 所有 logger 統一輸出格式（JSON）
-    - 避免使用 uvicorn 預設 logger
-    - 支援分層 logger（system / business / audit）
+    為 app、app.system、app.biz 與 app.audit 設定 JSON 輸出，不修改 Uvicorn 本身的記錄器。
     """
 
     handler = logging.StreamHandler(sys.stdout)

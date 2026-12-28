@@ -1,4 +1,4 @@
-# Combine ONLY with docker-compose.integration.yml and a new unique project/env.
+# 只能搭配 docker-compose.integration.yml，並使用全新獨立 project 與環境設定。
 services:
   mysql:
     networks:
@@ -39,8 +39,8 @@ volumes:
     labels:
       coffeehub.acceptance.run: ${PHASE1_RUN_ID:?}
 networks:
-  # Docker Desktop does not publish ports on an internal-only network.
-  # Only nginx joins this network; MySQL/backend/emulator remain isolated.
+  # Docker Desktop 不會在純內部網路發布對外連接埠。
+  # 只有 Nginx 加入此網路，MySQL、後端與模擬器仍維持隔離。
   local_ui:
     labels:
       coffeehub.acceptance.run: ${PHASE1_RUN_ID:?}

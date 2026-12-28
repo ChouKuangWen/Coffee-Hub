@@ -1,4 +1,4 @@
-"""Versioned checkout content verification; never persist the canonical payload."""
+"""以版本管理結帳內容驗證碼；不持久保存用來計算的標準化請求內容。"""
 import hashlib
 import hmac
 import json

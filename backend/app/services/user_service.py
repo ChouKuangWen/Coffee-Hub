@@ -85,7 +85,7 @@ async def service_update_user(
     db: AsyncSession, request: Request, background_tasks: BackgroundTasks,
     current_user: Users, user_id: int, user_update: UserUpdate
 ):
-    # REV-04／API-10：本輪明確限定本人，不新增 Admin 代改例外。
+    # REV-04／API-10 限定本人更新個資；Admin 身分也不能取得代改他人的例外。
     if current_user.user_id != user_id:
         raise HTTPException(status_code=403, detail="無權限修改此使用者")
     expected_role = current_user.role_id

@@ -9,8 +9,8 @@ export function checkoutStorageKey(user) {
     ? `${prefix}${user.user_id}.${user.role_id}` : null;
 }
 
-// Only a UUID is stored as the value. The namespace associates it with the
-// verified buyer; it never provides authorization to the backend.
+// sessionStorage 的值只存 UUID，鍵名用來對應已驗證的買家與角色。
+// 它只是恢復查詢的線索，不能取代後端授權。
 export function clearCheckoutKeys(except = null, storage = checkoutStorage()) {
   if (!storage) return;
   try {
@@ -20,5 +20,5 @@ export function clearCheckoutKeys(except = null, storage = checkoutStorage()) {
       if (key?.startsWith(prefix) && key !== except) remove.push(key);
     }
     remove.forEach(key => storage.removeItem(key));
-  } catch { /* Storage may be disabled; checkout itself fails closed. */ }
+  } catch { /* 儲存功能可能被停用；結帳入口仍會在無法安全保存時拒絕送出。 */ }
 }

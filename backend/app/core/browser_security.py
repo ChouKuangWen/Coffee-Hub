@@ -1,4 +1,4 @@
-"""Signed double-submit CSRF; no exemptions for cookie-authenticated writes."""
+"""使用簽章 double-submit CSRF；Cookie 認證的寫入請求一律須驗證。"""
 import hashlib
 import hmac
 import logging
@@ -62,7 +62,7 @@ def valid_csrf(cookie, header, session=None):
 async def browser_security(request, call_next):
     if request.method not in SAFE_METHODS:
         origin = request.headers.get("origin")
-        # Bearer authentication without ambient credentials is not vulnerable to CSRF.
+        # 只有 Bearer、沒有瀏覽器自動附帶的 Cookie 時，不適用這裡的 CSRF 檢查。
         bearer_only = (request.headers.get("authorization", "").lower().startswith("bearer ")
                        and not request.cookies.get("access_token") and not request.cookies.get("refresh_token"))
         if (origin is not None and origin not in allowed_origins()) or (
@@ -72,7 +72,8 @@ async def browser_security(request, call_next):
             response = await call_next(request)
     else:
         response = await call_next(request)
-    # Denials use a fresh transaction after the endpoint's rollback. No body/token/URL query is logged.
+    # 拒絕事件使用新的 Transaction，避免依附在 Endpoint 已 Rollback 的交易上。
+    # 不記錄請求內容、Token 或網址查詢參數。
     member_denial = (response.status_code == 404 and request.method == "GET"
                      and request.url.path.startswith("/users/"))
     if (response.status_code in (401, 403) or member_denial) and not (request.url.path in ("/auth/login", "/auth/admin/login") and response.status_code == 401):

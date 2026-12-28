@@ -82,7 +82,7 @@ async def scenario(env, monkeypatch):
             for bad in [{'stock': -1}, {'stock': True}, {'price': '1.001'}, {'country': 'x' * 101}]:
                 check(await seller.patch(f'/products/{pid}', json=bad), 422)
             check(await seller.patch(f'/products/{pid}', json={'name': 'updated bean', 'price': '13.50', 'stock': 9}))
-            # Simulate an intervening stock deduction; a name-only PATCH must retain it.
+            # 模擬期間已發生扣庫存；只改名稱的 PATCH 必須保留新的庫存值。
             async with sessions() as db:
                 row = await db.get(Products, pid)
                 row.stock = 8
@@ -134,9 +134,9 @@ async def scenario(env, monkeypatch):
             check(await admin.patch('/users/2/activation', json={'is_active': True}))
             async with sessions() as db:
                 assert not (await db.get(Products, pid)).is_active
-            # Re-enable never restores the old Session.
+            # 重新啟用不能恢復舊 Session。
             check(await seller.get('/products/dashboard'), 401)
-            # MySQL can reorder equal timestamps depending on LIMIT; ties must use the PK.
+            # MySQL 可能因 LIMIT 改變相同時間的排序；同時間必須再以 PK 排序。
             from datetime import datetime
             async with sessions() as db:
                 ties = [Products(name=f'tie {i}', owner_id=3, price='10.00', stock=1,
