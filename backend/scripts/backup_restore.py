@@ -60,8 +60,8 @@ async def run(args, *, observer=None):
         raise BackupError('BACKUP_APPROVED_CONNECTION_MISMATCH')
     if args.apply and os.environ.get('COFFEEHUB_BACKUP_ENABLED') != 'true':
         raise BackupError('BACKUP_MUTATION_NOT_ENABLED')
-    # Safe diagnostics are durable before any operation can succeed. If the
-    # report directory cannot be pinned/written, operation fails closed.
+    # 作業回報成功前，安全診斷紀錄必須先可靠保存。
+    # 若無法固定或寫入紀錄目錄，就停止作業，不回報假成功。
     async def report(event):
         with directory(approved['report_root']) as (root, fd):
             name = str(uuid4())+'.json'

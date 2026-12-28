@@ -1,4 +1,4 @@
-// Share refresh work across concurrent failures, without replaying checkout.
+// 多個請求同時收到 401 時共用一次 Refresh，避免重複更新；結帳仍禁止自動重送。
 export function installAuthRefresh(api, refresh, onExpired, getEpoch = () => 0) {
   let pending = null;
   api.interceptors.request.use(config => {
@@ -27,7 +27,7 @@ export function installAuthRefresh(api, refresh, onExpired, getEpoch = () => 0) 
     }
     await pending.promise;
     if (config._authEpoch !== getEpoch()) throw error;
-    // The caller must recover checkout using its key; never resubmit automatically.
+    // 結帳由呼叫端持原 checkout_key 查證；Refresh 成功也不能自動重送 POST。
     if (config.noAutoReplay || (path === '/orders' && config.method?.toLowerCase() === 'post')) throw error;
     return api(config);
   });

@@ -14,6 +14,7 @@ export function useAuditLogs(api, auth) {
   let generation = 0, disposed = false, hidden = false, visit = 0;
   function reset() { generation++; items.value = []; total.value = 0; loading.value = false; error.value = ''; }
   const stop = watch(identity, () => { reset(); filters.value = emptyAuditFilters(); page.value = 1; }, { flush: 'sync' });
+  // 身分、頁面與查詢版本都相符才接收結果，避免晚到回應恢復舊帳號的 Audit 資料。
   const current = (version, key) => !disposed && !hidden && authorized.value && version === generation && key === identity();
   async function load(target = 1) {
     reset();
@@ -44,6 +45,7 @@ export function useAuditLogs(api, auth) {
   function clearFilters() { filters.value = emptyAuditFilters(); return load(1); }
   function hide() { hidden = true; visit++; reset(); }
   async function restore(event) {
+    // BFCache 會保留頁面記憶體；恢復時先清空資料並重新查證身分，再允許查詢。
     if (!event.persisted) return;
     hidden = true; reset(); const ticket = ++visit;
     const valid = await auth.checkAuth();

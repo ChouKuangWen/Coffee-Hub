@@ -1,4 +1,4 @@
-"""Real InnoDB only: explicit isolated datadir, fresh unique databases, no drops."""
+"""只用真實 InnoDB：明確隔離的 datadir、全新唯一資料庫，不執行 DROP。"""
 import asyncio
 import importlib.util
 import os
@@ -80,8 +80,8 @@ async def migration_scenario():
             assert (await conn.execute(text('SELECT COUNT(*) FROM stock_movements'))).scalar_one()==0
             assert (await conn.execute(text('SELECT checkout_fingerprint FROM orders'))).scalar_one()=='f'*64
             assert (await conn.execute(text('SELECT COUNT(*) FROM schema_migrations WHERE version=:v'),{'v':m.VERSION})).scalar_one()==1
-        # Preflight must reject an unrelated/partial ledger before adding any
-        # nullable order columns. No existing table is dropped to test this.
+        # 在新增任何可空訂單欄位前，預檢就必須拒絕不相關或不完整的庫存紀錄；
+        # 不為了測試而刪除既有資料表。
         invalid,_=await database('coffeehub_checkout_bad_schema_')
         try:
             async with invalid.begin() as conn:
@@ -93,8 +93,8 @@ async def migration_scenario():
                 with pytest.raises(ValueError,match='UNEXPECTED_STOCK_SCHEMA'):await m.migrate(conn,apply=True)
                 assert (await conn.execute(text("SELECT COUNT(*) FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders' AND COLUMN_NAME='buyer_username'"))).scalar_one()==0
         finally:await invalid.dispose()
-        # Compare the incremental result with only the relevant CREATE TABLE
-        # statements from init.sql. Never execute its DROP DATABASE or USE.
+        # 只取 init.sql 中相關的 CREATE TABLE，比對增量升級結果；
+        # 不執行其中的 DROP DATABASE 或 USE。
         fresh,_=await database('coffeehub_checkout_fresh_')
         try:
             async with fresh.begin() as conn:
@@ -134,7 +134,7 @@ def test_checkout_migration_rejects_weakened_constraints_mysql(isolated_app,vari
                     await conn.execute(text('ALTER TABLE stock_movements MODIFY movement_id BIGINT NOT NULL'))
                 else:
                     await conn.execute(text('ALTER TABLE stock_movements ALTER CHECK ck_stock_quantity NOT ENFORCED'))
-                # A rejected preflight must not begin even an additive DDL.
+                # 預檢遭拒時，連新增結構的 DDL 都不能開始。
                 await conn.execute(text('ALTER TABLE orders DROP COLUMN buyer_username'))
                 with pytest.raises(ValueError,match=expected):await migration().migrate(conn,apply=True)
                 assert (await conn.execute(text("SELECT COUNT(*) FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders' AND COLUMN_NAME='buyer_username'"))).scalar_one()==0
@@ -205,7 +205,7 @@ async def checkout_scenario(env,monkeypatch):
             assert await snapshot()==before
             request=body(selected)
             check(await admin.post('/orders/',json=request),403)
-            # Exact same-key competition is serialized and one ledger is made.
+            # 相同結帳鍵的競爭須依序處理，且只建立一組庫存紀錄。
             responses=await race(lambda:a.post('/orders/',json=request),lambda:a.post('/orders/',json=request))
             assert sorted(r.status_code for r in responses)==[200,201]
             data=[r.json()for r in responses];assert data[0]['order_id']==data[1]['order_id']
@@ -234,8 +234,8 @@ async def checkout_scenario(env,monkeypatch):
             assert result['order']['order_id']==oid and 'recipient'not in str(result)
             check(await b.get('/orders/checkout-result/'+request['checkout_key']),404)
             check(await admin.get('/orders/checkout-result/'+request['checkout_key']),403)
-            # Exercise the real UNIQUE fallback, bypassing only the initial
-            # application lookup. Restored cart rows are test fixtures, not a retry.
+            # 只略過最初的應用程式查詢，驗證真實 UNIQUE 衝突的處理路徑；
+            # 重建的購物車品項只是 Fixture，不代表實際結帳重試。
             async with sessions() as db:
                 db.add(CartItem(cart_item_id=selected['cart_item_id'],user_id=4,product_id=p1,quantity=2))
                 await db.commit()
@@ -252,7 +252,7 @@ async def checkout_scenario(env,monkeypatch):
                 assert skipped and duplicate['order_id']==oid and duplicate['replayed']
             assert await snapshot()==before
             check(await a.delete('/cart/'+str(selected['cart_item_id'])),204)
-            # Same key, concurrently submitted with different recipient content.
+            # 同時以相同鍵提交不同收件內容。
             competition=body(await add(b,await product()))
             changed={**competition,'recipient':{**competition['recipient'],'name':'Other fictional recipient'}}
             replies=await race(lambda:b.post('/orders/',json=competition),lambda:b.post('/orders/',json=changed))
@@ -260,13 +260,13 @@ async def checkout_scenario(env,monkeypatch):
             assert next(r for r in replies if r.status_code==409).json()['code']=='IDEMPOTENCY_CONFLICT'
             async with sessions() as db:
                 assert (await db.execute(select(func.count()).select_from(Orders).where(Orders.checkout_key==competition['checkout_key']))).scalar_one()==1
-            # Original keyed order remains readable after profile/price changes.
+            # 個資或商品價格改變後，原鍵對應的訂單仍須可查詢。
             check(await a.put('/users/4',json={'username':'renamed-buyer'}))
             check(await s1.patch(f'/products/{p1}',json={'price':'9.00'}))
             replay=check(await a.post('/orders/',json=request))
             assert replay['buyer_username']=='a' and replay['total']=='0.20'
-            # Previously unknown state after Commit: actual Commit succeeds,
-            # then client connection acknowledgement is lost. Fresh Tx recovers.
+            # 實際 Commit 成功後，模擬客戶端未收到確認；
+            # 必須用新的 Transaction 查證原結果。
             original_commit=AsyncSession.commit;fired=False
             async def lost_commit(db):
                 nonlocal fired
@@ -279,8 +279,8 @@ async def checkout_scenario(env,monkeypatch):
                 recovered=check(await b.post('/orders/',json=recovery))
                 assert recovered['replayed'] is True and fired
             assert check(await b.get('/orders/checkout-result/'+recovery['checkout_key']))['order']['order_id']==recovered['order_id']
-            # Genuine connection loss before COMMIT acknowledgement: kill only
-            # this request's connection in its newly created isolated database.
+            # 在收到 COMMIT 確認前製造真實斷線，只終止本次請求在全新隔離資料庫中的連線，
+            # 不影響其他測試或日常連線。
             lost_body=body(await add(b,await product()));before=await snapshot()
             disconnected=False
             async def disconnected_commit(db):
@@ -299,15 +299,15 @@ async def checkout_scenario(env,monkeypatch):
                 assert check(await b.post('/orders/',json=lost_body),503)['code']=='CHECKOUT_RESULT_UNKNOWN'
             assert disconnected and await snapshot()==before
             check(await b.get('/orders/checkout-result/'+lost_body['checkout_key']),404)
-            # Failure after every SQL effect was flushed must remove everything.
+            # 所有 SQL 異動已 flush 後注入故障，仍須全部 Rollback。
             failure=body(await add(a,p1));before=await snapshot()
             async def fail_audit(db,*args,**kwargs):await db.flush();raise RuntimeError('audit unavailable')
             with monkeypatch.context() as patch:
                 patch.setattr(service,'record_required_action',fail_audit)
                 assert check(await a.post('/orders/',json=failure),500)['code']=='CHECKOUT_FAILED'
             assert await snapshot()==before
-            # Fail the actual DEDUCT INSERT using an invalid FK. This must
-            # roll back order/line inserts and any stock/cart writes too.
+            # 以無效 FK 讓實際 DEDUCT INSERT 失敗；
+            # 訂單、明細、庫存與購物車異動都必須 Rollback。
             ledger_failure=body(await add(a,p1));before=await snapshot()
             def bad_ledger(mapper,connection,target):target.product_id=-1
             event.listen(StockMovement,'before_insert',bad_ledger)
@@ -320,14 +320,14 @@ async def checkout_scenario(env,monkeypatch):
                     await db.execute(text('INSERT INTO stock_movements(order_id,order_item_id,product_id,kind,quantity,actor_id,created_at) '
                         'SELECT order_id,order_item_id,product_id,kind,quantity,actor_id,created_at FROM stock_movements WHERE order_id=:id'),{'id':oid})
                 await db.rollback()
-            # Two buyers race for the last unit; committed ledger matches stock.
+            # 兩名買家搶最後一件，Commit 後的庫存紀錄必須與實際庫存一致。
             scarce=await product(stock=1);ca,cb=await add(a,scarce),await add(b,scarce)
             responses=await race(lambda:a.post('/orders/',json=body(ca)),lambda:b.post('/orders/',json=body(cb)))
             assert sorted(r.status_code for r in responses)==[201,409]
             async with sessions() as db:
                 assert (await db.get(Products,scarce)).stock==0
                 assert (await db.execute(select(func.count()).select_from(StockMovement).where(StockMovement.product_id==scarce))).scalar_one()==1
-            # Force a genuine InnoDB lock timeout at the product row.
+            # 在商品資料列製造真實 InnoDB Lock Timeout。
             locked_product=await product();timeout_body=body(await add(b,locked_product))
             async with sessions() as blocker:
                 from sqlalchemy.orm import lazyload
@@ -345,8 +345,8 @@ async def checkout_scenario(env,monkeypatch):
                 assert (await db.get(Products,locked_product)).stock==10
                 assert await db.get(CartItem,timeout_body['items'][0]['cart_item_id'])is not None
                 assert (await db.execute(select(func.count()).select_from(Orders).where(Orders.checkout_key==timeout_body['checkout_key']))).scalar_one()==0
-            # A real InnoDB deadlock: a heavier test transaction owns the
-            # product, checkout owns the buyer, then the blocker asks for buyer.
+            # 製造真實 InnoDB Deadlock：較大的測試 Transaction 持有商品鎖，
+            # 結帳持有買家鎖後，阻擋 Transaction 再要求買家鎖。
             dead_product=await product();dead_body=body(await add(b,dead_product))
             async with engine.begin() as conn:
                 await conn.execute(text('CREATE TABLE checkout_deadlock_probe(id INT PRIMARY KEY,n INT NOT NULL)'))
@@ -374,7 +374,7 @@ async def checkout_scenario(env,monkeypatch):
                 assert (await db.get(Products,dead_product)).stock==10
                 assert await db.get(CartItem,dead_body['items'][0]['cart_item_id'])is not None
                 assert (await db.execute(select(func.count()).select_from(Orders).where(Orders.checkout_key==dead_body['checkout_key']))).scalar_one()==0
-            # Product updates and checkout serialize on the same Seller lock.
+            # 商品更新與結帳須以同一個 Seller 鎖協調。
             from app.services import product_service
             race_product=await product();race_body=body(await add(b,race_product,2))
             entered,release=asyncio.Event(),asyncio.Event()
@@ -396,8 +396,8 @@ async def checkout_scenario(env,monkeypatch):
             async with sessions() as db:
                 assert (await db.get(Products,race_product)).stock==0
                 assert await db.get(CartItem,race_body['items'][0]['cart_item_id'])is None
-            # A committed downlisting/disable must win against a checkout that
-            # passed authentication before waiting for the Seller lock.
+            # 即使結帳先通過認證，等待 Seller 鎖期間已 Commit 的下架或停用，
+            # 仍必須讓結帳重新驗證後遭拒。
             from app.services import account_service,auth_service
             for disable_seller in (False,True):
                 pid=await product();blocked=body(await add(b,pid))
@@ -425,8 +425,8 @@ async def checkout_scenario(env,monkeypatch):
                     assert not (await db.get(Products,pid)).is_active
                     assert await db.get(CartItem,blocked['items'][0]['cart_item_id'])is not None
                     assert (await db.execute(select(func.count()).select_from(Orders).where(Orders.checkout_key==blocked['checkout_key']))).scalar_one()==0
-            # Logout revokes the Session after initial auth but before checkout
-            # obtains the buyer lock. The in-Transaction Session read must deny it.
+            # 初次認證後、結帳取得買家鎖前登出並撤銷 Session；
+            # Transaction 內重讀 Session 時必須拒絕。
             pid=await product(s2);revoked=body(await add(b,pid))
             entered,release=asyncio.Event(),asyncio.Event()
             original_logout_audit=auth_service.record_required_action
@@ -448,16 +448,16 @@ async def checkout_scenario(env,monkeypatch):
                 assert (await db.get(Products,pid)).stock==10
                 assert await db.get(CartItem,revoked['items'][0]['cart_item_id'])is not None
                 assert (await db.execute(select(func.count()).select_from(Orders).where(Orders.checkout_key==revoked['checkout_key']))).scalar_one()==0
-            # Preserve explicit evidence against order/line/product hard deletes.
+            # 保留防止訂單、明細與商品被硬刪除的明確證據。
             async with sessions() as db:
                 with pytest.raises(IntegrityError):await db.execute(text('DELETE FROM orders WHERE order_id=:id'),{'id':oid})
                 await db.rollback()
-            # Old keyed order must never become a newly HMAC-verified request.
+            # 舊版有鍵訂單不能被當成已通過新版 HMAC 內容驗證的請求。
             async with sessions() as db:
                 legacy=Orders(user_id=4,total=Decimal('1.00'),checkout_key=str(uuid4()),checkout_fingerprint='f'*64)
                 db.add(legacy);await db.commit();legacy_key=legacy.checkout_key
             assert check(await a.post('/orders/',json={**request,'checkout_key':legacy_key}),409)['code']=='IDEMPOTENCY_CONFLICT'
-            # A trusted cleared/expired record must not be repopulated by replay.
+            # 重送不得補回可信標記為已清理或已逾期的收件資料。
             async with sessions() as db:
                 row=await db.get(Orders,oid);row.recipient_name=row.recipient_phone=row.recipient_address=None
                 from datetime import datetime

@@ -1,7 +1,7 @@
-"""Manual controlled retention. All configured copies must be inventoried.
+"""人工受控的備份保存程序；必須盤點所有已設定的副本。
 
-Deletion never infers age from a filename or mtime, and never removes a held
-copy. An old last backup is reported as a retention/recoverability conflict.
+不從檔名或 mtime 推測期限，也不刪除保全中的副本。
+若最後一份備份已到期，回報保存期限與復原能力的衝突，交由人工處理。
 """
 from datetime import datetime, timedelta
 import os
@@ -18,8 +18,8 @@ def plan(copies, key, *, source_id, holds, at):
     for root in copies:
         with directory(root):
             for path in Path(root).iterdir():
-                # A crashed partial or unknown file needs reconciliation, not
-                # an invented creation time or automatic destructive cleanup.
+                # 中斷留下的暫存檔或未知檔案必須人工核對，
+                # 不能猜測建立時間後自動刪除。
                 filename(path.name)
                 encrypted = read_artifact(root, path.name)
                 package = decrypt_package(encrypted, key)
@@ -50,8 +50,8 @@ def apply(plan_result, *, approved, verify_copy):
             raise BackupError('BACKUP_RETENTION_FILE_CHANGED')
     for item in plan_result['candidates']:
         verify_copy(item['root'])
-        # Capture the verified entry under a unique private tombstone before
-        # hashing/unlinking, preventing a swapped pathname deleting another file.
+        # Windows 透過同一個 Handle 核對內容並刪除；Linux 先改為唯一的私有暫存名稱再核對。
+        # 兩者都避免核對後重新開啟原路徑，誤刪被替換的其他檔案。
         from uuid import uuid4
         with directory(item['root']) as (root, fd):
             from app.core.local_image_storage import LocalImageStorage, _windows_handle, _windows_delete

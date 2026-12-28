@@ -1,7 +1,7 @@
-"""Current lifecycle contract: fresh isolated InnoDB, independent request Sessions.
+"""目前的訂單生命週期契約：使用全新隔離 InnoDB 與獨立請求 Session。
 
-Replaces the old Admin-review/mixed-order partial-shipping expectations, not
-their safety assertions. Every race inspects persisted order, ledger and stock.
+調整舊版 Admin 一般審核與混合訂單部分出貨的預期，但保留原有安全檢查。
+每項競爭都核對持久保存的訂單、庫存紀錄與實際庫存。
 """
 import asyncio
 import importlib.util
@@ -35,8 +35,8 @@ async def migration_scenario():
     engine, sessions = await database('coffeehub_cancel_migration_')
     try:
         async with engine.begin() as conn:
-            # New empty schema only: emulate pre-008 by extracting CREATE TABLE,
-            # never execute init.sql DROP/USE or alter an existing user database.
+            # 只在全新空 Schema 擷取 CREATE TABLE，模擬 Migration 008 之前的結構；
+            # 不執行 init.sql 的 DROP／USE，也不修改既有使用者資料庫。
             await conn.run_sync(Base.metadata.create_all)
             await conn.execute(text('CREATE TABLE schema_migrations(version VARCHAR(100) PRIMARY KEY) ENGINE=InnoDB'))
             await m.migrate(conn, apply=True)
@@ -66,8 +66,8 @@ async def migration_scenario():
                 with pytest.raises(ValueError, match='DUPLICATE_PENDING'):
                     await m.migrate(conn, apply=True)
                 assert not (await conn.execute(text("SELECT 1 FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='order_cancellations' AND COLUMN_NAME='closed_by'"))).first()
-                # Manual test-fixture decision, outside migration; production
-                # duplicates require their own approved reconciliation.
+                # 測試資料的重複申請由 Fixture 明確處理，不放進 Migration；
+                # 正式資料仍須另行核准補正程序。
                 await conn.execute(text("UPDATE order_cancellations SET status='rejected' WHERE cancellation_id=2"))
                 assert len((await m.migrate(conn))['missing_columns']) == 4
                 class Interrupted:
@@ -222,8 +222,8 @@ async def scenario(env, monkeypatch):
             cid = await request(oid, seller)
             check(await review(cid,client=buyer))
             state = await snapshot(oid)
-            # The existing stock_returned_at DATETIME rounds to seconds;
-            # terminal_at retains microseconds. Both must identify this event.
+            # 既有 stock_returned_at 的 DATETIME 會取整到秒，
+            # terminal_at 則保留微秒；兩者都必須對應同一次取消事件。
             assert state[0][0][0] == '已取消' and abs((state[0][0][1]-state[0][0][2]).total_seconds()) < 1
             assert state[3] == [('DEDUCT',2,pid),('RETURN',2,pid)]
             assert dict(state[4])[pid] == 10
@@ -240,7 +240,7 @@ async def scenario(env, monkeypatch):
             assert await snapshot(oid) == state
             check(await review(cid,'rejected',buyer),409)
             check(await special(oid),409)
-            # Both parties request concurrently: one pending, one conflict.
+            # 雙方同時申請時，只能有一筆 pending，另一筆回衝突。
             oid,pid = await new_order()
             responses = await race(lambda:request_response(buyer,oid),lambda:request_response(seller,oid))
             assert sorted(r.status_code for r in responses) == [201,409]
@@ -251,7 +251,7 @@ async def scenario(env, monkeypatch):
             assert sorted(r.status_code for r in responses) == [200,409]
             state = await snapshot(oid)
             assert len([x for x in state[3] if x[0]=='RETURN']) in (0,1)
-            # Duplicate approval, approval/special, special/shipping.
+            # 驗證重複核准、一般核准與特殊取消、特殊取消與出貨的競爭。
             for kind in ('duplicate','special','shipping','special_shipping','special_duplicate'):
                 oid,pid = await new_order()
                 cid = await request(oid) if kind not in ('special_shipping','special_duplicate') else None
@@ -277,11 +277,11 @@ async def scenario(env, monkeypatch):
                     assert all(row[-1] is not None for row in state[1])
                 if state[2] and state[2][0][1]=='closed_by_admin':
                     assert state[2][0][2]=='original reason' and state[2][0][5]==1
-            # Special cancellation records cause even when no application exists.
+            # 即使沒有取消申請，特殊取消仍須保存操作原因。
             oid,pid = await new_order()
             assert check(await special(oid))['cancellation'] is None
             assert (await snapshot(oid))[5][-1] == ('SPECIAL_CANCEL','SUCCESS','controlled reason')
-            # Shipping and completion return only the summary, with terminal time.
+            # 出貨與完成只回摘要；完成結果須含可信終止時間。
             oid,pid = await new_order()
             check(await admin.patch(f'/orders/{oid}/status',json={'status':'已出貨'}),403)
             check(await seller2.patch(f'/orders/{oid}/status',json={'status':'已出貨'}),403)
@@ -302,8 +302,8 @@ async def scenario(env, monkeypatch):
             state = await snapshot(oid)
             assert state[0][0][2] and dict(state[4])[pid]==8
             check(await request_response(buyer,oid),409)
-            # Request/rejection audit failures preserve both original history
-            # and inventory; no invisible pending or decided application.
+            # 申請或拒絕的 Audit 失敗時，原本歷史與庫存都須保留，
+            # 不能留下無法追查的 pending 或已決定申請。
             oid,pid = await new_order()
             before = await snapshot(oid)
             with monkeypatch.context() as patch:
@@ -323,7 +323,7 @@ async def scenario(env, monkeypatch):
                 patch.setattr(service,'record_required_action',AsyncMock(side_effect=RuntimeError('injected special audit failure')))
                 check(await special(oid),503)
             assert await snapshot(oid)==before
-            # Ledger evidence and legacy restrictions, with no partial changes.
+            # 驗證庫存證據與舊單限制，且拒絕時不能留下部分異動。
             for fault in ('missing','quantity','product','order','return','overflow','legacy','missing_seller','missing_product','invalid_quantity'):
                 oid,pid = await new_order()
                 cid = await request(oid)
@@ -346,8 +346,8 @@ async def scenario(env, monkeypatch):
                 r = await special(oid) if fault in ('legacy','missing_seller') else await review(cid)
                 assert check(r,409)['code']=='STOCK_EVIDENCE_REQUIRED'
                 assert await snapshot(oid)==before
-            # Inject actual FK/UNIQUE errors on RETURN and faults after stock
-            # flush, required Audit and Commit. No business success can survive.
+            # 對 RETURN 注入真實 FK／UNIQUE 錯誤，並在庫存 flush、
+            # 必要 Audit 與 Commit 階段注入故障，確認業務異動全部 Rollback。
             for fault in ('fk','unique','midway','audit','audit_flush','commit'):
                 oid,pid = await new_order()
                 cid = await request(oid)
@@ -399,8 +399,8 @@ async def scenario(env, monkeypatch):
                         patch.setattr(AsyncSession,'commit',failed_commit)
                     check(await review(cid),503)
                 assert await snapshot(oid)==before
-            # Real InnoDB lock errors, not injected SQLAlchemy exceptions.
-            # The blocker is rolled back in every path, including assertions.
+            # 使用真實 InnoDB 鎖錯誤，不注入替代的 SQLAlchemy 例外。
+            # 每條退出路徑都 Rollback 阻擋 Transaction，包含 Assertion 失敗。
             for kind, expected_error in (('timeout',1205),('deadlock',1213)):
                 oid,pid = await new_order()
                 cid = await request(oid)
@@ -425,8 +425,8 @@ async def scenario(env, monkeypatch):
                         if kind=='timeout':
                             await blocker.execute(select(Products.product_id).where(Products.product_id==pid).with_for_update())
                         else:
-                            # Give the blocking transaction more undo work so
-                            # InnoDB selects the read-only reviewer as victim.
+                            # 讓阻擋 Transaction 產生較多復原工作，
+                            # 促使 InnoDB 選擇只讀取資料的審核 Transaction 作為犧牲者。
                             await blocker.execute(text('UPDATE products SET stock=stock+1 WHERE stock<2147483647'))
                         task = asyncio.create_task(review(cid))
                         try:
@@ -447,8 +447,8 @@ async def scenario(env, monkeypatch):
                             assert check(await asyncio.wait_for(task,20),503)['code']=='TRANSACTION_RETRY'
                             assert observed == [expected_error], observed
                             await blocker.rollback()
-                            # Even a lock timeout must release earlier order
-                            # locks by rolling back the entire transaction.
+                            # 即使只是 Lock Timeout，也須 Rollback 整筆 Transaction，
+                            # 釋放先前已取得的訂單鎖。
                             async with sessions() as observer:
                                 await observer.execute(select(Orders.order_id).where(Orders.order_id==oid).with_for_update(nowait=True))
                                 await observer.rollback()
@@ -460,8 +460,8 @@ async def scenario(env, monkeypatch):
                 async with sessions() as db:
                     assert (await db.execute(select(AuditLog.id).where(AuditLog.target_id==str(oid),
                         AuditLog.action=='LIFECYCLE_FAILED',AuditLog.status=='FAIL'))).first()
-            # Drop a success response after the real server transaction committed.
-            # This is transport fault injection, not a real network/device test.
+            # 伺服器實際 Commit 後，丟棄成功回應。
+            # 這是傳輸層故障注入，不是真實網路或裝置故障驗收。
             import httpx
             for kind in ('ordinary','special'):
                 oid,pid = await new_order()
@@ -482,14 +482,14 @@ async def scenario(env, monkeypatch):
                 assert committed[0][0][0]=='已取消' and dict(committed[4])[pid]==10
                 check(await (review(cid) if kind=='ordinary' else special(oid)),200 if kind=='ordinary' else 409)
                 assert await snapshot(oid)==committed
-            # Product updates serialize with returns rather than losing a write.
+            # 商品更新與退庫存依鎖定順序完成，不能互相覆蓋而遺失異動。
             oid,pid = await new_order()
             cid = await request(oid)
             responses = await race(lambda:review(cid),lambda:seller.patch(f'/products/{pid}',json={'stock':20}))
             assert all(r.status_code==200 for r in responses)
             assert dict((await snapshot(oid))[4])[pid] in (20,22)
-            # Historical mixed orders never enter general cancellation. Admin
-            # returns the whole order only with genuine per-line evidence.
+            # 舊混合單不能進入一般取消；Admin 也只有在每筆明細都有可信證據時，
+            # 才能對整張訂單退庫存。
             oid,pid = await new_order()
             other_order,other_pid = await new_order(owner=seller2)
             async with sessions() as db:
@@ -505,8 +505,8 @@ async def scenario(env, monkeypatch):
             before = await snapshot(oid)
             assert check(await special(oid),409)['code']=='STOCK_EVIDENCE_REQUIRED'
             assert await snapshot(oid)==before
-            # Separately confirmed historical fixture, never a Migration or
-            # client-supplied evidence string. Preserve it on each RETURN.
+            # 歷史證據由另行確認的 Fixture 提供，不由 Migration 補造，
+            # 也不接受前端指定；每筆 RETURN 都須保留該證據。
             async with sessions() as db:
                 deductions = (await db.execute(select(StockMovement).where(StockMovement.order_id==oid))).scalars().all()
                 for deduction in deductions:
@@ -520,8 +520,8 @@ async def scenario(env, monkeypatch):
             async with sessions() as db:
                 assert (await db.execute(select(StockMovement.evidence_ref).where(
                     StockMovement.order_id==oid,StockMovement.kind=='RETURN'))).scalars().all() == ['approved-fixture-reconciliation']*2
-            # Session revocation alone (no role/active/version change) is also
-            # checked under lock before a mutation, including special cancel.
+            # 即使角色、啟用狀態與版本都沒變，單獨撤銷 Session 也必須在鎖定後被發現，
+            # 一般異動與特殊取消都不能例外。
             oid,pid = await new_order()
             before = await snapshot(oid)
             async with sessions() as db:
@@ -531,8 +531,8 @@ async def scenario(env, monkeypatch):
             check(await special(oid),401)
             assert await snapshot(oid)==before
             check(await admin.post('/auth/admin/login',data={'username':'admin@example.com','password':'test-only-value'}))
-            # Revoke only the Session after initial authentication, before the
-            # locked revalidation; no role/active/version change masks this case.
+            # 初次認證後、鎖定重驗前，只撤銷 Session；
+            # 不修改角色、啟用狀態或版本，避免其他檢查掩蓋這個案例。
             oid,pid = await new_order()
             cid = await request(oid)
             before = await snapshot(oid)
@@ -558,8 +558,8 @@ async def scenario(env, monkeypatch):
                 check(response,401)
             assert await snapshot(oid)==before
             check(await seller.post('/auth/login',data={'username':'seller@example.com','password':'test-only-value'}))
-            # Backend invalidation checked again after dependencies: hold User
-            # lock, queue approval, revoke Session, then release the lock.
+            # 驗證相依項目完成認證後仍重驗：先持有 Users 鎖，
+            # 讓核准請求等待，再撤銷 Session，最後釋放鎖。
             oid,pid = await new_order()
             cid = await request(oid)
             before = await snapshot(oid)
@@ -581,7 +581,7 @@ async def scenario(env, monkeypatch):
                     response = await task
             check(response,401)
             assert await snapshot(oid)==before
-            # Environment gate remains in force.
+            # 測試仍保留模擬環境的限制。
             monkeypatch.setattr(service.settings,'APP_ENV','production')
             check(await special(oid),403)
             assert locked_sql and all(' JOIN ' not in sql for sql in locked_sql)

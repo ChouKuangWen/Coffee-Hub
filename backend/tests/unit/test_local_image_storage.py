@@ -45,8 +45,8 @@ def test_rename_failure_removes_only_own_temp(tmp_path, monkeypatch):
     name = key()
     def fail(*args):
         raise OSError('rename failed')
-    # Linux uses renameat2 through the storage adapter; patch the shared
-    # operation so this fault is actually injected on both supported platforms.
+    # Linux 儲存介面使用 renameat2；替換共用操作入口，
+    # 才能讓故障在兩種支援的平台上都確實發生。
     monkeypatch.setattr(store, '_rename', fail)
     with pytest.raises(OSError):
         store.upload_bytes(name, b'x')
@@ -104,7 +104,7 @@ def test_symlink_or_junction_rejected(tmp_path):
     try:
         link.symlink_to(outside, target_is_directory=True)
     except OSError:
-        # Windows directory junctions do not require symlink privileges.
+        # Windows 的目錄 Junction 不需要建立符號連結的權限。
         import subprocess
         result = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(outside)], capture_output=True)
         if result.returncode:

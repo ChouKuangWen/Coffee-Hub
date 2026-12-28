@@ -1,4 +1,4 @@
-"""Buyer-scoped cart transactions; cart quantities never reserve stock."""
+"""以買家為範圍處理購物車；購物車數量不會扣減或預留庫存。"""
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import lazyload
@@ -37,8 +37,8 @@ async def _product(db, product_id, quantity, actor_id):
 
 def _view(item, product, actor_id):
     if product is None:
-        # FK normally prevents this. Do not invent an unapproved null/placeholder
-        # summary or silently delete malformed legacy rows during a GET.
+        # 正常資料會受 FK 保護。若舊資料缺少商品，不自行補造摘要，
+        # 也不在 GET 查詢時默默刪除，改由安全錯誤保留異常供追查。
         raise HTTPException(status_code=503, detail="購物車商品資料暫時無法讀取")
     summary = ProductSimpleRead.model_validate(product)
     if not summary.is_active:
@@ -52,9 +52,8 @@ def _view(item, product, actor_id):
 async def read_cart(db, request, user):
     try:
         actor = await _lock_buyer(db, request, user)
-        # Authentication may already have established an InnoDB RR snapshot.
-        # Current reads are required after waiting for the buyer lock; merely
-        # refreshing ORM objects would still reuse that old database snapshot.
+        # 認證查詢可能已建立 InnoDB 舊快照。等待買家鎖後，必須鎖定讀取最新資料；
+        # 只更新 ORM 物件仍可能沿用舊快照，回傳已過時的數量或商品狀態。
         rows = (await db.execute(select(CartItem).options(lazyload(CartItem.product))
             .where(CartItem.user_id == actor.user_id).order_by(CartItem.cart_item_id)
             .with_for_update()
@@ -79,6 +78,7 @@ async def read_cart(db, request, user):
 
 
 async def change_cart(db, request, user, *, data=None, cart_item_id=None, remove=False):
+    """以買家鎖依序處理加車、改量與刪除；POST 累加數量，PATCH 設定最終數量。"""
     try:
         actor = await _lock_buyer(db, request, user)
         query = select(CartItem).options(lazyload(CartItem.product)).where(CartItem.user_id == actor.user_id)
@@ -102,7 +102,7 @@ async def change_cart(db, request, user, *, data=None, cart_item_id=None, remove
                 item = CartItem(user_id=actor.user_id, product_id=product_id, quantity=quantity)
                 db.add(item)
             await db.flush()
-            # Snapshot the DTO while the buyer/product locks are held.
+            # 持有買家與商品鎖時先建立 DTO，避免回應混入另一筆異動後的資料。
             response = _view(item, product, actor.user_id)
         await db.commit()
         return response

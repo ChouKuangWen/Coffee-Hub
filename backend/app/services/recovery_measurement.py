@@ -1,4 +1,4 @@
-"""Candidate metrics only. No implicit holiday calendar or invented evidence."""
+"""只計算候選復原指標；不自行套用假日行事曆或補造驗收證據。"""
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -18,8 +18,8 @@ def measure(*, fault_at, repair_started_at, safe_at, data_point, calendar, evide
     try:
         zone = ZoneInfo('Asia/Taipei')
     except ZoneInfoNotFoundError:
-        # Windows lacks system IANA files. Use the already pinned dateutil's
-        # bundled IANA database, never infer holidays or a local OS timezone.
+        # Windows 沒有系統 IANA 時區檔案，改用既有固定版本 dateutil 附帶的資料庫；
+        # 不自行推測假日，也不依賴作業系統目前的本機時區。
         from dateutil.zoneinfo import get_zonefile_instance
         zone = get_zonefile_instance().get('Asia/Taipei')
         if zone is None:
@@ -30,7 +30,7 @@ def measure(*, fault_at, repair_started_at, safe_at, data_point, calendar, evide
     while current <= end.date():
         key = current.isoformat()
         if type(days.get(key)) is not bool:
-            return result  # must explicitly cover holidays and working days
+            return result  # 核准資料必須明確涵蓋工作日與假日。
         if days[key]:
             for lower, upper in ((9,12),(13,18)):
                 a = max(start, datetime.combine(current, time(lower), zone))
@@ -43,7 +43,7 @@ def measure(*, fault_at, repair_started_at, safe_at, data_point, calendar, evide
                   fault_at=fault_at.isoformat(), repair_started_at=repair_started_at.isoformat(),
                   safe_at=safe_at.isoformat(), data_point=data_point.isoformat(),
                   actual_fault_drill=evidence.get('actual_fault_drill') is True)
-    # A synthetic test computes durations, but never claims the service met SLA.
+    # 模擬測試可以驗證時間計算，但不能據此宣稱服務已達成 SLA。
     result['target_met'] = (result['rto_hours'] <= 8 and result['rpo_hours'] <= 24
                             if result['actual_fault_drill'] else None)
     return result

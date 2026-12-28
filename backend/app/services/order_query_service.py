@@ -1,4 +1,4 @@
-"""Authorized read DTOs; never serialize live member/product relationships."""
+"""依授權組合查閱 DTO，不直接序列化目前會員或商品的 ORM 關聯。"""
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -32,7 +32,7 @@ async def validate_query(request, allowed):
 
 
 async def lock_actor(db, request, identity):
-    # Copy before populate_existing can refresh the same ORM identity instance.
+    # 先保存待驗證身分，避免 populate_existing 更新同一個 ORM 物件後失去比對依據。
     user_id, role_id = identity.user_id, identity.role_id
     actor = (await db.execute(select(Users).options(lazyload('*')).where(Users.user_id == user_id)
         .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
@@ -94,6 +94,7 @@ def legacy_sales(order, items, actor):
 
 
 def recipient_view(order, sales):
+    # 到期後即使排程尚未實際清理，也不回原值；Seller 在訂單終止後立即遮罩電話與地址。
     state = recipient_state(order, now())
     if state != 'provided':
         return state, False, None
@@ -108,8 +109,8 @@ async def rollback_read(db):
         await db.rollback()
         return True
     except Exception:
-        # A disconnected connection must not replace the safe audit failure
-        # with a raw cleanup exception or be reused for a later request.
+        # 連線中斷時，不讓清理例外蓋過原本安全的 Audit 錯誤，
+        # 也不把失效連線留給後續請求使用。
         try:
             await db.invalidate()
         except Exception:
@@ -123,8 +124,8 @@ async def finish(db, request, actor, result, target_type=None, target_id=None):
             raise error(503)
         return result
     try:
-        # Caller already locked and revalidated actor and the queried order.
-        # This helper owns only this read transaction, never an enclosing write.
+        # 呼叫端已鎖定並重驗操作者與訂單；這裡只提交本次查閱與 Audit，
+        # 不可拿來提前提交外層的業務異動。
         await record_required_action(db, request, user_id=actor.user_id, category='SENSITIVE_READ',
             action='READ', target_type=target_type, target_id=target_id)
         await db.commit()
@@ -151,9 +152,9 @@ async def query_orders(db, request, identity, mode, page, limit, user_id=None):
             filters.append(select(OrderItems.order_item_id).where(OrderItems.order_id == Orders.order_id,
                 OrderItems.seller_id == actor.user_id).exists())
         total = (await db.execute(select(func.count()).select_from(Orders).where(*filters))).scalar_one()
-        # InnoDB REPEATABLE READ: COUNT, page, lines and pending all use the
-        # same read view. Only current actor/Session authorization needs locks;
-        # mixing a locking page read with snapshot COUNT admits later inserts.
+        # 列表總數、分頁、明細與待審申請共用同一個 InnoDB 快照，避免資料前後不一致。
+        # 操作者與 Session 仍以鎖定讀取驗證；若分頁改讀最新資料、總數卻留在舊快照，
+        # 同時新增的訂單就可能只出現在分頁、不計入總數。
         rows = (await db.execute(select(Orders).options(lazyload('*'), load_only(
             Orders.order_id, Orders.user_id, Orders.seller_id, Orders.buyer_username, Orders.total,
             Orders.status, Orders.created_at, Orders.checkout_fingerprint_version, Orders.stock_deducted,
@@ -217,8 +218,8 @@ async def query_items(db, request, identity, *, item_id=None, order_id=None, sal
                 .order_by(OrderItems.order_item_id))).scalars().all()
             return await finish(db, request, actor, [line_view(i) for i in rows], 'ORDER_ITEM')
         if item_id is not None:
-            # A non-locking identifier lookup only; authorization is repeated on
-            # the locked parent and line, so no relation is loaded or trusted.
+            # 這次未加鎖的查詢只找識別碼；之後會鎖定訂單與明細再授權，
+            # 不載入或信任這裡的 ORM 關聯。
             order_id = (await db.execute(select(OrderItems.order_id).where(
                 OrderItems.order_item_id == item_id))).scalar_one_or_none()
             if order_id is None:

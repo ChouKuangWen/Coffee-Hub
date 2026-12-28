@@ -1,4 +1,4 @@
-"""Pure ASGI lease: includes streaming responses and background task completion."""
+"""以純 ASGI Middleware 持有通行鎖，涵蓋串流回應與背景任務的完整執行期間。"""
 from starlette.responses import JSONResponse
 from app.services import maintenance_service as maintenance
 from contextlib import asynccontextmanager

@@ -1,5 +1,5 @@
-# Phase 1 only. Supply a unique project (-p) and an explicit temporary --env-file.
-# Never combine with the development docker-compose.yml or reuse existing volumes.
+# 僅供 Phase 1 隔離測試；須指定唯一 project（-p）與明確的暫存 --env-file。
+# 不可與開發用 docker-compose.yml 混用，也不能重用既有 Volume。
 services:
   mysql:
     image: mysql:8.0
@@ -20,8 +20,8 @@ services:
   backend:
     build:
       context: ${PHASE1_BUILD_CONTEXT:?curated source snapshot required}
-    # Share ONLY this project's MySQL network namespace. Existing tests require
-    # loopback + a non-development port and verify the physical datadir.
+    # 只共用本 project 的 MySQL 網路命名空間。既有測試要求本機回環位址，
+    # 搭配非開發用連接埠，並驗證實體 datadir。
     network_mode: service:mysql
     depends_on:
       mysql:

@@ -14,7 +14,7 @@ export const useAuthStore = defineStore('auth', {
     isInitialized: false,
     sessionRevision: 0,
     identityEpoch: 0,
-    // Memory-only generic warning; never contains an order ID or personal data.
+    // 提示只保留在記憶體，不包含訂單編號或個資。
     orderOutcomeUncertain: false
   }),
 
@@ -58,8 +58,8 @@ export const useAuthStore = defineStore('auth', {
         }
       } catch (err) {
         if (revision !== this.sessionRevision) return this.isLoggedIn;
-        // A transient identity-check outage does not prove an in-flight order
-        // failed. Clear personal state but retain only the scoped recovery UUID.
+        // 暫時無法查證身分，不代表送出的訂單一定失敗。
+        // 清除個資畫面，但保留對應身分的恢復 UUID，供重新確認身分後查詢。
         this.clearSession({ notify: false,
           preserveCheckoutKey: ![401, 403].includes(err.response?.status) });
         return false;

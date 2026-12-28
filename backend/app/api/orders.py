@@ -40,7 +40,7 @@ async def checkout_user(request: Request, access_token: str | None = Cookie(defa
         await _checkout_rollback(db)
         raise checkout_error(503, 'CHECKOUT_RESULT_UNKNOWN', '目前無法確認結帳結果或身分，請稍後再試') from None
 
-# CREATE ORDER
+# 建立訂單
 @router.post("/", response_model=CheckoutDetail, status_code=201)
 @limiter.limit("5/minute")
 async def create_new_order(

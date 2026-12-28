@@ -1,4 +1,4 @@
-"""Real MySQL cart isolation/concurrency; creates only fresh isolated databases."""
+"""真實 MySQL 購物車隔離與並行驗證；只建立全新隔離資料庫。"""
 import asyncio
 import os
 from pathlib import Path
@@ -95,7 +95,7 @@ async def scenario(env,monkeypatch):
                                lambda:a.post('/cart',json={'product_id':p1,'quantity':3}))
             for response in results:check(response,201)
             assert await quantity(4,p1)==6
-            # Also race insertion of a previously absent (user,product) pair.
+            # 也驗證原本不存在的 (user, product) 組合被同時新增的情況。
             results=await race(lambda:a.post('/cart',json={'product_id':p2,'quantity':1}),
                                lambda:a.post('/cart',json={'product_id':p2,'quantity':2}))
             for response in results:check(response,201)
@@ -104,8 +104,8 @@ async def scenario(env,monkeypatch):
                                lambda:a.post('/cart',json={'product_id':p1,'quantity':2}))
             check(results[0]);check(results[1],201)
             assert await quantity(4,p1) in (4,6)
-            # PATCH and DELETE serialize on the buyer row. A deleted item may
-            # not be recreated by PATCH, regardless of which operation wins.
+            # PATCH 與 DELETE 由買家資料列鎖協調；不論哪個先完成，
+            # PATCH 都不能把已刪除的品項重新建立。
             results=await race(lambda:b.patch(f'/cart/{bid}',json={'quantity':4}),
                                lambda:b.delete(f'/cart/{bid}'))
             assert results[0].status_code in (200,404)
@@ -113,9 +113,9 @@ async def scenario(env,monkeypatch):
             async with sessions() as db:
                 assert (await db.execute(select(func.count()).select_from(CartItem).where(
                     CartItem.user_id==5,CartItem.product_id==p1))).scalar_one()==0
-            # Authentication establishes a repeatable-read snapshot before the
-            # Service takes its buyer lock. A later GET must still read current
-            # cart quantities and must not expose a newly downlisted image.
+            # 認證會在 Service 取得買家鎖之前建立 REPEATABLE READ 快照；
+            # 後續 GET 仍須取得最新購物車數量，
+            # 也不能回傳剛下架商品的圖片網址。
             entered,proceed=asyncio.Event(),asyncio.Event()
             original_lock=cart_service._lock_buyer
             async def paused_read_lock(db,request,user):
@@ -134,8 +134,8 @@ async def scenario(env,monkeypatch):
                 assert current['quantity']==7
                 assert current['checkout_eligible'] is False
                 assert current['product']['is_active'] is False and current['product']['main_image'] is None
-            # Downlisting races both add and final-quantity update; successful
-            # writes may linearize before downlisting, never after its lock.
+            # 讓下架與加車、改最終數量競爭；成功寫入可以先於下架發生，
+            # 但不能在下架已取得鎖並完成後，仍依舊狀態寫入。
             for operation in (lambda:a.post('/cart',json={'product_id':p1,'quantity':1}),
                               lambda:a.patch(f'/cart/{aid}',json={'quantity':1})):
                 check(await seller.patch(f'/products/{p1}',json={'is_active':True}))
@@ -150,8 +150,8 @@ async def scenario(env,monkeypatch):
             assert data['total']==2
             check(await a.delete(f'/cart/{aid}'),204)
             assert [item['product_id'] for item in check(await a.get('/cart'))['items']]==[p2]
-            # GET preserves a legacy self item; DELETE can remove it without
-            # requiring the product to become active or eligible first.
+            # GET 保留舊的自有商品品項；DELETE 仍可移除，
+            # 不要求商品先恢復上架或重新符合結帳條件。
             async with sessions() as db:
                 legacy=CartItem(user_id=2,product_id=p1,quantity=1)
                 db.add(legacy);await db.commit();legacy_id=legacy.cart_item_id
@@ -159,13 +159,13 @@ async def scenario(env,monkeypatch):
             assert next(row for row in data['items'] if row['cart_item_id']==legacy_id)['checkout_eligible'] is False
             check(await seller.delete(f'/cart/{legacy_id}'),204)
             remaining=check(await a.get('/cart'))['items'][0]
-            # Flush succeeded but DTO production fails: quantity is rolled back.
+            # flush 成功但建立 DTO 失敗時，數量異動必須 Rollback。
             with monkeypatch.context() as patch:
                 patch.setattr(cart_service,'_view',lambda *args: (_ for _ in ()).throw(RuntimeError('injected failure')))
                 check(await a.patch(f"/cart/{remaining['cart_item_id']}",json={'quantity':7}),503)
             assert await quantity(4,p2)==3
-            # Stock is changed by the Seller after authentication but before
-            # the cart's product lock. Both POST and PATCH must see that value.
+            # 認證完成後、購物車取得商品鎖之前，由 Seller 修改庫存；
+            # POST 與 PATCH 都必須看見最新數值。
             original_product=cart_service._product
             for method in ('POST','PATCH'):
                 check(await other.patch(f'/products/{p2}',json={'stock':200}))
@@ -185,8 +185,8 @@ async def scenario(env,monkeypatch):
                     assert check(await asyncio.wait_for(pending,5),409)['code']=='INSUFFICIENT_STOCK'
                 assert await quantity(4,p2)==3
             check(await other.patch(f'/products/{p2}',json={'stock':200}))
-            # Logout after dependency authorization must still prevent the
-            # waiting cart write; role approval must do the same on a new sid.
+            # 相依項目授權後才登出，仍須拒絕正在等待的購物車寫入；
+            # 新 sid 的角色核准情境也須有同樣保護。
             for revoke in ('logout','role'):
                 if revoke=='role':
                     check(await b.post('/auth/login',data={'username':'buyer2@example.com','password':'test-only-value'}))
@@ -209,14 +209,14 @@ async def scenario(env,monkeypatch):
                 async with sessions() as db:
                     assert (await db.execute(select(func.count()).select_from(CartItem).where(
                         CartItem.user_id==5))).scalar_one()==0
-            # Commit is unavailable: both update and deletion must remain absent.
+            # Commit 失敗時，數量更新與刪除都不能留下部分結果。
             with monkeypatch.context() as patch:
                 patch.setattr(AsyncSession,'commit',AsyncMock(side_effect=RuntimeError('commit unavailable')))
                 check(await a.patch(f"/cart/{remaining['cart_item_id']}",json={'quantity':8}),503)
                 check(await a.delete(f"/cart/{remaining['cart_item_id']}"),503)
             assert await quantity(4,p2)==3
-            # The Cookie passed dependency checks, then deactivation commits
-            # before the Service obtains its buyer lock. It must revalidate.
+            # Cookie 已通過相依項目檢查，但停用在 Service 取得買家鎖前完成 Commit；
+            # Service 仍必須重新驗證帳號狀態。
             entered,proceed=asyncio.Event(),asyncio.Event()
             original_lock=cart_service._lock_buyer
             async def paused_lock(db,request,user):

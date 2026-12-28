@@ -28,8 +28,8 @@ watch([() => props.mode, () => route.params.id, () => auth.identityEpoch, () => 
   context.mode = props.mode; context.id = route.params.id ?? null;
   void orders.load(1);
 }, { immediate: true, flush: 'sync' });
-// Hide personal data before BFCache capture and revalidate on return. The
-// application's existing Session sync remains responsible for authentication.
+// BFCache 保存頁面前先清除個資，恢復時重新查證；
+// 認證本身仍由應用程式既有的 Session 同步機制負責。
 let lifecycle = 0;
 const hide = () => { lifecycle++; orders.reset(); };
 const restore = async event => {

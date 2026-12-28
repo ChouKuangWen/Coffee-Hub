@@ -1,4 +1,4 @@
-"""Real isolated MySQL read authorization, history and fail-closed auditing."""
+"""以真實隔離 MySQL 驗證查閱授權、歷史資料及 Audit Fail Closed。"""
 import asyncio
 import os
 from datetime import datetime
@@ -113,14 +113,14 @@ async def scenario(env, monkeypatch):
                         else:
                             async def fail_audit(db, *args, **kwargs):
                                 if boundary == 'insert':
-                                    # Real MySQL NOT NULL violation, not a mocked INSERT.
+                                    # 使用真實 MySQL NOT NULL 違規，不以 Mock INSERT 取代。
                                     await db.execute(text("INSERT INTO audit_logs(category,action) VALUES(NULL,'READ')"))
                                 await original(db, *args, **kwargs)
                                 if boundary == 'connection':
                                     connection_id = (await db.execute(text('SELECT CONNECTION_ID()'))).scalar_one()
                                     assert (await db.execute(text('SELECT DATABASE()'))).scalar_one() == engine.url.database
-                                    # Kill only this request's connection in the
-                                    # already verified isolated datadir/database.
+                                    # 只終止本次請求的連線；該連線所用 datadir 與資料庫，
+                                    # 事前都已確認屬於隔離測試環境。
                                     async with sessions() as killer:
                                         await killer.execute(text(f'KILL CONNECTION {int(connection_id)}'))
                                     return
@@ -131,8 +131,8 @@ async def scenario(env, monkeypatch):
                         assert 'Fictional' not in r.text and 'private' not in r.text
                     assert await audit_count() == before
 
-            # Changing state after DTO preparation must wait for the locked
-            # read/audit transaction; the next read sees the terminal mask.
+            # DTO 建立後的狀態異動，必須等待查閱與 Audit Transaction 釋放鎖；
+            # 下一次查詢才會讀到終止狀態的遮罩結果。
             entered, release, updater_ready = asyncio.Event(), asyncio.Event(), asyncio.Event()
             connection_ids = {}
             original = service.record_required_action
@@ -174,8 +174,8 @@ async def scenario(env, monkeypatch):
                 await db.execute(update(Orders).where(Orders.order_id == 1).values(status='待出貨'))
                 await db.commit()
 
-            # Disable after initial Cookie authentication but before the service
-            # actor lock. A cached authenticated ORM user must not authorize it.
+            # 初次 Cookie 認證後、Service 取得操作者鎖前停用帳號；
+            # 不得憑快取的 ORM 使用者物件繼續授權。
             entered, release = asyncio.Event(), asyncio.Event()
             original_lock = service.lock_actor
             async def pause_actor(*args, **kwargs):
@@ -227,8 +227,8 @@ async def scenario(env, monkeypatch):
             assert check(await buyer.get('/orders/1'))['recipient_state'] == 'cleared'
             assert check(await buyer.get('/orders/2'))['recipient_state'] == 'missing'
             for change in ('version', 'role', 'inactive'):
-                # Each case starts with independently valid credentials; a
-                # previous version failure must not mask the later role checks.
+                # 每個案例都從獨立有效憑證開始；
+                # 不能讓前一個版本失效的結果掩蓋後續角色檢查。
                 async with sessions() as db:
                     actor = await db.get(Users, 8)
                     actor.token_version = 0; actor.role_id = 3; actor.is_active = True
@@ -244,8 +244,8 @@ async def scenario(env, monkeypatch):
                 check(await other.get('/orders/user/8'), 401)
             await buyer.post('/auth/logout')
             check(await buyer.get('/orders/user/7'), 401)
-            # Commit another order between COUNT and page retrieval. Both must
-            # use one consistent read view, rather than mix snapshot/current reads.
+            # 在 COUNT 與分頁查詢之間 Commit 另一張訂單；
+            # 兩者仍須使用一致快照，不能混用舊快照與最新讀取。
             original_execute = AsyncSession.execute
             injected = False
             async def insert_after_count(db, statement, *args, **kwargs):

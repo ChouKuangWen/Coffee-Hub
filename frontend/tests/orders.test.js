@@ -297,8 +297,8 @@ test('actual router definition isolates all six order routes and guards direct n
   assert.equal(await guard({ path: '/orders/10', meta: { roles: [2, 3] } }), '/login');
 });
 
-// Compile and mount the actual SFC using Vue's renderer. No browser/DOM mock
-// is presented as browser acceptance; this exercises template event bindings.
+// 用 Vue Renderer 編譯並掛載實際 SFC，驗證 Template 的事件綁定；
+// 不將瀏覽器或 DOM 替身視為真實瀏覽器驗收。
 async function component(t, { mode = 'buyer', id = '10', data = order(), history = [], adapter } = {}) {
   const temp = await mkdtemp(join(tmpdir(), 'coffeehub-orders-component-'));
   const source = await readFile(new URL('../src/views/Orders.vue', import.meta.url), 'utf8');
@@ -335,7 +335,7 @@ async function component(t, { mode = 'buyer', id = '10', data = order(), history
   const root = node('root');
   const { default: Orders } = await import(pathToFileURL(file).href);
   const app = renderer.createApp(Orders, { mode });
-  // A runtime render function keeps this test independent of a DOM compiler.
+  // 使用執行時 render 函式，讓此測試不依賴 DOM 編譯器。
   const { h } = await import('vue');
   app.component('router-link', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) });
   app.mount(root); await settle();

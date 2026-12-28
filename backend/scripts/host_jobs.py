@@ -59,7 +59,7 @@ def write_record(root, record, name=None):
 
 @contextmanager
 def exclusive(root):
-    """Global host lock also serializes different jobs; no stale-lock auto expiry."""
+    """所有 Host 任務共用排他鎖；不因鎖看似過期就自動解除。"""
     from app.core.backup_storage import directory
     with directory(root) as (path, fd):
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -105,7 +105,7 @@ async def dispatch(job, apply, progress=None):
         args = SimpleNamespace(command={'backup': 'backup', 'restore-drill': 'restore',
             'backup-retention': 'retention'}[job['type']], apply=apply,
             artifact=job.get('artifact'), confirm_database=job.get('confirm_database'), owner=None)
-        # A drill is never simulated as a successful restore by a preview.
+        # 預覽不能模擬成已成功還原，也不能冒充還原演練完成。
         if job['type'] == 'restore-drill' and not apply:
             return {'dry_run': True, 'status': 'approval_required'}
         return await backup_restore.run(args, observer=progress)
@@ -116,8 +116,8 @@ async def dispatch(job, apply, progress=None):
             limit=job.get('limit',100), scan_limit=job.get('scan_limit',1000), operation_id=None,
             apply=apply, confirm_database=job['database'] if apply else None)
         return await cleanup_recipients.run(args)
-    # Preserve the existing Admin Session + CSRF authorization. No service actor
-    # or bypass credential is invented for scheduled audit/image cleanup.
+    # 沿用既有 Admin Session 與 CSRF 授權，不另造服務身分，
+    # 也不為排程 Audit 或圖片清理提供繞過憑證。
     import httpx
     from urllib.parse import urlsplit
     base = os.environ['COFFEEHUB_HOST_ADMIN_ORIGIN']
@@ -144,7 +144,7 @@ async def dispatch(job, apply, progress=None):
 
 
 def validate_target(approved, job):
-    """Bind the operation's independent settings to the source just verified."""
+    """將操作本身的獨立設定，綁定到剛完成驗證的來源。"""
     if job['type']=='recipients':
         from sqlalchemy.engine import make_url
         source=json.loads(os.environ['COFFEEHUB_BACKUP_APPROVED_SCOPE'])['source']
@@ -156,7 +156,7 @@ def validate_target(approved, job):
                 or (url.database,url.host,url.port)!=(source['database'],source['connection_host'],source['connection_port'])):
             raise ValueError('HOST_OPERATION_TARGET_MISMATCH')
     elif job['type'] in {'audit','images'}:
-        # Existing Admin credentials must never be sent to an unapproved origin.
+        # 既有 Admin 憑證不能送到未核准的來源。
         expected=approved.get('admin_origin')
         if (not isinstance(expected,str) or not expected
                 or os.environ.get('COFFEEHUB_HOST_ADMIN_ORIGIN','').rstrip('/')!=expected.rstrip('/')):
@@ -186,7 +186,7 @@ async def run(job_id, scheduled_at=None, *, apply=False, check=False, manual_adm
     if job['type'] not in KINDS:
         raise ValueError('HOST_INVALID_JOB_TYPE')
     scheduled = utc(scheduled_at or select_slot(approved,job_id,check))
-    # Explicit slots and deadlines are host-approved, not an invented cadence.
+    # 執行時段與截止時間由 Host 明確核准，程式不自行決定排程頻率。
     deadline = utc(job['slots'][scheduled.isoformat()])
     if deadline <= scheduled:
         raise ValueError('HOST_INVALID_DEADLINE')
@@ -215,8 +215,8 @@ async def run(job_id, scheduled_at=None, *, apply=False, check=False, manual_adm
             elif apply and job.get('apply_approved') is not True:
                 record.update(status='BLOCKED', error_code='JOB_MUTATION_NOT_APPROVED', alert=True)
             else:
-                # A crash after this durable claim is UNKNOWN, never auto retried.
-                # Preview and apply consume separate approved scheduled slots.
+                # 保存執行占用紀錄後若程序中斷，結果是 UNKNOWN，不自動重跑。
+                # 預覽與實際執行各自使用獨立核准的排程時段。
                 write_record(root, record, slot + '.json')
                 verified = await verify_scope(approved)
                 if isinstance(verified,str):record['target_summary']=verified
@@ -244,6 +244,7 @@ async def run(job_id, scheduled_at=None, *, apply=False, check=False, manual_adm
     except FileExistsError:
         record.update(status='BLOCKED',error_code='HOST_JOB_BUSY',alert=True,manual_required=True)
     except Exception:
+        # 任務已開始卻未取得可信結果時記為 UNKNOWN，不能把中斷或失敗當成成功。
         record.update(status='UNKNOWN' if record['attempt_count'] else 'BLOCKED',
             error_code='HOST_JOB_FAILED_CLOSED',alert=True,manual_required=True)
     record['ended_at'] = datetime.now(timezone.utc).isoformat()

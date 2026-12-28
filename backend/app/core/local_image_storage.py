@@ -1,4 +1,4 @@
-"""Managed local files. IMAGE_ROOT must be writable only by trusted operators/services."""
+"""管理本機圖片；IMAGE_ROOT 的寫入權限只能交給可信的維護人員或服務。"""
 import hashlib
 import os
 from pathlib import Path
@@ -39,8 +39,8 @@ class LocalImageStorage:
 
     @contextmanager
     def _parent(self, key, create=False):
-        # Keep every directory anchored while operating. A path-only lstat/check
-        # followed by open/unlink is insufficient when a directory is exchanged.
+        # 操作期間持續保留各層目錄的 Handle 或描述符。
+        # 只先檢查路徑再開檔、刪檔，無法防止目錄在兩個步驟之間被替換。
         self._path(key)
         parts = key.split('/')
         if os.name == 'nt':
@@ -86,10 +86,10 @@ class LocalImageStorage:
     @staticmethod
     def _rename(parent, descriptor, source, destination):
         if descriptor is None:
-            # Windows rename fails rather than replacing an existing destination.
+            # Windows 的 rename 在目的檔已存在時會失敗，不會覆蓋原圖。
             os.rename(parent / source, parent / destination)
         else:
-            # Linux's no-replace rename also protects an already-published image.
+            # Linux 使用禁止覆蓋的 rename，保護已發布的圖片。
             libc = ctypes.CDLL(None, use_errno=True)
             rename = libc.renameat2
             rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
@@ -97,11 +97,9 @@ class LocalImageStorage:
             if rename(descriptor, os.fsencode(source), descriptor, os.fsencode(destination), 1):
                 code = ctypes.get_errno()
                 if code in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
-                    # Some Docker Desktop host mounts do not implement
-                    # RENAME_NOREPLACE. Publishing a same-filesystem hard link
-                    # is also atomic and fails if the destination exists. Only
-                    # then remove our source name; never fall back to an
-                    # overwriting rename or copy partially visible bytes.
+                    # 部分 Docker Desktop 掛載不支援禁止覆蓋的 rename。
+                    # 改用同一檔案系統的硬連結原子發布，目的檔已存在時仍會失敗。
+                    # 成功後才移除暫存名稱，不能退回會覆蓋原檔的 rename 或直接複製。
                     os.link(source, destination, src_dir_fd=descriptor,
                             dst_dir_fd=descriptor, follow_symlinks=False)
                     os.unlink(source, dir_fd=descriptor)
@@ -168,8 +166,8 @@ class LocalImageStorage:
         try:
             with self._parent(key) as (parent, descriptor, name):
                 if descriptor is None:
-                    # Deny rename/delete sharing and delete the same open handle
-                    # whose contents were verified, rather than reopening a path.
+                    # 禁止其他操作重新命名或刪除，並透過已核對內容的同一個 Handle 刪檔，
+                    # 不重新開啟路徑，以免刪到被替換的新檔案。
                     import msvcrt
                     handle = _windows_handle(parent / name, delete=True)
                     fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
@@ -178,13 +176,13 @@ class LocalImageStorage:
                             raise ValueError('IMAGE_IDENTITY_MISMATCH')
                         _windows_delete(msvcrt.get_osfhandle(stream.fileno()))
                 else:
-                    # Capture one directory entry before hashing. A concurrent
-                    # replacement cannot make us unlink an unverified new file.
+                    # 計算雜湊前先取得固定的目錄項目；即使同時發生檔案替換，
+                    # 也不能因此刪除尚未驗證的新檔案。
                     tombstone = '.delete-' + name
                     try:
                         self._rename(parent, descriptor, name, tombstone)
                     except (FileExistsError, FileNotFoundError):
-                        pass  # Open the captured entry if a previous attempt renamed it.
+                        pass  # 若上次嘗試已重新命名，就開啟當時保留的項目。
                     try:
                         with self._read(parent, descriptor, tombstone) as stream:
                             if hashlib.file_digest(stream, 'sha256').hexdigest() != expected_hash:
@@ -201,7 +199,7 @@ class LocalImageStorage:
                         try:
                             self._rename(parent, descriptor, tombstone, name)
                         except OSError:
-                            pass  # Retain the captured object for safe reconciliation.
+                            pass  # 保留取得的物件，供後續安全核對。
                         raise
         except FileNotFoundError:
             return
@@ -221,13 +219,13 @@ def _windows_api():
 
 def _windows_handle(path, directory=False, delete=False):
     api = _windows_api()
-    # Attributes-only handles do not enforce Windows sharing restrictions.
-    # GENERIC_READ is needed to actually deny directory rename/delete races.
+    # 只讀取屬性的 Handle 無法限制 Windows 的共用存取。
+    # 必須使用 GENERIC_READ，才能真正阻擋目錄重新命名或刪除的競爭。
     access = 0x80000000
     if delete:
         access |= 0x10000
-    # Directories allow child creation/rename; omitting DELETE sharing pins the
-    # directory entry itself. Files deny both write and delete sharing.
+    # 目錄仍允許建立或重新命名子項目，但不開放 DELETE 共用，以固定目錄本身；
+    # 檔案則同時禁止其他寫入與刪除共用。
     handle = api.CreateFileW(str(path), access, 3 if directory else 1, None, 3, 0x00200000 | (0x02000000 if directory else 0), None)
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())

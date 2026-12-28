@@ -19,7 +19,7 @@ cloud_sql_conn_name = os.getenv("DB_CONNECTION_NAME")
 # 雲端/本地 環境判斷
 if cloud_sql_conn_name:
     # 模式 1: Cloud Run 開發
-    # Avoid logging infrastructure identifiers or SQL parameters.
+    # 不記錄基礎設施識別資訊或 SQL 參數。
     # 正確的 asyncmy Unix Socket 連線格式
     # mysql+asyncmy://<user>:<password>@/<dbname>?unix_socket=/cloudsql/<CONNECTION_NAME>&charset=utf8mb4
     db_url = (
@@ -29,7 +29,7 @@ if cloud_sql_conn_name:
         )
 else:
     # 模式 2: 本地開發
-    # Avoid logging infrastructure identifiers or SQL parameters.
+    # 不記錄基礎設施識別資訊或 SQL 參數。
     db_url = f"mysql+asyncmy://{db_user}:{db_password}@{db_host}:{db_port}/{db_name}?charset=utf8mb4"
 
 # 建立資料庫連線引擎，建立session 宣告ORM

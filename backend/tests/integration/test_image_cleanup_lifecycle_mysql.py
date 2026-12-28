@@ -1,4 +1,4 @@
-"""Real isolated MySQL and fresh Local files; never access real GCS."""
+"""使用真實隔離 MySQL 與全新本機檔案，不存取真實 GCS。"""
 import asyncio
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -59,8 +59,8 @@ async def scenario(env, monkeypatch, root):
             assert all(r.status_code == 200 for r in results), [r.text for r in results]
             assert sum(r.json()['deleted'] for r in results) == 1
             assert store.inspect_object(row.object_name) is None
-            # Missing before any delete intent: preserve ready, report failure;
-            # do not invent a successful deletion merely from NotFound.
+            # 刪除意圖建立前檔案就不存在時，保留 ready 並回報失敗；
+            # 不能只因 NotFound 就補造刪除成功。
             missing = await detached()
             store.delete_object(missing.object_name, missing.content_sha256)
             clock[0] = missing.cleanup_after

@@ -87,6 +87,7 @@ def _product_state(product):
 
 
 async def _locked_product(db, request, current_user, product_id, activating=False):
+    """預查只用來辨識擁有者；鎖定會員及商品後，仍須重驗歸屬與狀態。"""
     existing = await crud_get_product(db, product_id)
     if not existing:
         raise HTTPException(status_code=404, detail="商品不存在")
@@ -138,6 +139,7 @@ async def update_product_service(db: AsyncSession, request: Request, background_
     try:
         existing = await _locked_product(db, request, current_user, product_id, product_in.is_active is True)
         if current_user.role_id == 1 and not product_in.model_fields_set <= {'is_active', 'main_image', 'sub_images'}:
+            # Admin 的管理權不包含代改基本資料、售價或庫存，不能只靠前端隱藏欄位。
             raise HTTPException(status_code=403, detail="目前身分不能修改這些商品欄位")
         before = _product_state(existing)
         before_urls = image_urls(existing)

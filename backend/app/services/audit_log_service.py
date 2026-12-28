@@ -1,4 +1,4 @@
-"""Atomic audit writes, retention and redacted Admin queries."""
+"""以原子方式保存 Audit、處理保存期限，並提供經過濾的 Admin 查詢。"""
 from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select, func, true
@@ -63,8 +63,8 @@ def now():
 def safe_reason(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 500:
         return None
-    # Preserve the approved business explanation, not recognisable credentials
-    # or explicitly labelled personal fields accidentally copied into it.
+    # 保留必要的業務原因，但過濾可辨識的憑證與明確標示的個資，
+    # 避免操作人員誤貼後被保存到 Audit。
     value = re.sub(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', '[REDACTED]', value)
     value = re.sub(r'\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}', '[REDACTED]', value)
     return re.sub(r'(?i)(?:password(?:_hash)?|access_token|refresh_token|cookie|'
@@ -74,6 +74,7 @@ def safe_reason(value):
 
 async def record_required_action(db, request, *, user_id, action, target_id, before_data=None,
                                  after_data=None, status="SUCCESS", category="ACCOUNT", target_type="USER", reason=None):
+    """寫入並 flush 必要 Audit，由呼叫端連同主異動 Commit；失敗必須向外傳遞。"""
     at = now()
     label, expiry = retention(category, action, at)
     if reason is not None and (category != 'ORDER' or action != 'SPECIAL_CANCEL'
@@ -175,8 +176,8 @@ async def query_audit(db, request, actor, *, page, limit, category=None, action=
         provided.append("until")
     try:
         await lock_admin(db, request, actor)
-        # One statement gives count and page the same snapshot even under READ
-        # COMMITTED. The outer join retains total when a page has no items.
+        # 用同一個 SQL 取得總數與分頁，即使在 READ COMMITTED 下也能保持一致。
+        # 外部聯結讓空分頁仍可回傳正確總數。
         count = select(func.count().label('total')).select_from(AuditLog).where(*filters).subquery()
         selected = aliased(AuditLog, select(AuditLog).where(*filters).order_by(AuditLog.id.desc())
             .offset((page-1)*limit).limit(limit).subquery())
@@ -212,10 +213,9 @@ async def cleanup_audit(db, request, actor, *, dry_run=True, limit=100):
             AuditLog.created_at.is_not(None), AuditLog.created_at <= at,
             AuditLog.expires_at.is_not(None), AuditLog.expires_at <= at,
             AuditLog.retention_class.in_(["HIGH_RISK", "BUSINESS", "SECURITY", "SENSITIVE_READ"]))
-        # Page past protected legacy records instead of letting them permanently
-        # occupy the deletion limit. Snapshot reads are hints only; lock and
-        # revalidate each eligible row before authorizing deletion. A fixed upper
-        # ID prevents concurrent inserts from extending this batch indefinitely.
+        # 用游標略過受保護的舊紀錄，避免它們一直占滿每批上限。
+        # 快照查詢只找候選，刪除前仍須逐筆鎖定重驗；固定 ID 上界，
+        # 避免持續新增的事件讓這一批永遠跑不完。
         ceiling = (await db.execute(select(func.max(AuditLog.id)).where(*conditions))).scalar_one()
         rows, after_id = [], 0
         while ceiling is not None and after_id < ceiling and len(rows) < limit:

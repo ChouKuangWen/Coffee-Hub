@@ -3,16 +3,10 @@ import uuid
 from fastapi import Request
 
 async def request_id_middleware(request: Request, call_next):
-    """
-    Middleware：產生 request_id，並綁定到整個 request lifecycle
+    """產生 request_id 並綁定整個請求的 Middleware。
 
-    設計目的：
-    - 每個 request 都有唯一 ID（trace 用）
-    - 後續 logging（system / business / audit）可以串起來
-    - 回傳給前端（方便 debug / trace）
-
-    使用位置：
-    - 必須放在「最外層 middleware」
+    每個請求使用唯一 ID，讓系統、業務與審計紀錄可互相對照，並將 ID 回傳前端供追查。
+    此 Middleware 須放在最外層。
     """
 
     #  產生唯一 request_id

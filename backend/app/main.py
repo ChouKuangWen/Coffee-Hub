@@ -187,7 +187,7 @@ async def readiness(request: Request, db=Depends(get_db)):
 
 """ 註冊中介軟體 """
 #1. CORS Middleware: 處理跨域請求 (必須保持在 CSP 之前)，可依需求修改 CORS 設定
-cookie_options()  # Fail early on unsafe deployment configuration.
+cookie_options()  # 啟動時就拒絕不安全的部署設定，避免服務帶著錯誤設定開始接受請求。
 app.middleware("http")(browser_security)
 app.add_middleware(
     CORSMiddleware,

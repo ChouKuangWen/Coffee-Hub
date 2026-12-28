@@ -1,4 +1,4 @@
-"""Batch 6: real isolated MySQL; no .env, GCS or production data."""
+"""Batch 6：使用真實隔離 MySQL，不讀取 .env、不存取 GCS 或正式資料。"""
 import asyncio
 import os
 import re
@@ -51,7 +51,7 @@ async def scenario(env, monkeypatch):
         async with engine.begin() as conn:
             await conn.run_sync(lambda c: Users.metadata.create_all(c,
                 tables=[t for key,t in Users.metadata.tables.items() if key != "audit_logs"]))
-            # Start with the pre-Batch-6 table and a legacy sensitive event.
+            # 從 Batch 6 之前的資料表與一筆舊敏感事件開始驗證升級。
             await conn.execute(text("""CREATE TABLE audit_logs (
                 id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NULL, category VARCHAR(50) NOT NULL,
                 action VARCHAR(100) NOT NULL, target_type VARCHAR(50), target_id VARCHAR(100), status VARCHAR(20),
@@ -66,7 +66,7 @@ async def scenario(env, monkeypatch):
                         await conn.execute(text(statement))
             assert tuple((await conn.execute(text("SELECT retention_class,expires_at,is_held FROM audit_logs WHERE id=1"))).one()) == ("UNCLASSIFIED", None, 0)
             assert (await conn.execute(text("SELECT COUNT(*) FROM schema_migrations WHERE version='005_audit_security'"))).scalar_one() == 1
-            # Keep 005 retention assertions, then upgrade for the current Audit model.
+            # 保留 Migration 005 的保存期限檢查，再升級以符合目前 Audit Model。
             from tests.integration.test_cancellation_mysql import migration as cancellation_migration
             await cancellation_migration().migrate(conn, apply=True)
             script = Path("../database/init.sql").read_text(encoding="utf-8")
@@ -167,7 +167,7 @@ async def scenario(env, monkeypatch):
                 await db.commit()
             check(await admin.post("/audit-logs/cleanup",json={"dry_run":False}),403)
             assert check(await admin.post("/audit-logs/cleanup",json={}))["deleted"] == 0
-            monkeypatch.setattr(settings,"AUDIT_DELETE_ENABLED",True,raising=False)  # Isolated DB only.
+            monkeypatch.setattr(settings,"AUDIT_DELETE_ENABLED",True,raising=False)  # 只允許隔離測試資料庫。
             with monkeypatch.context() as patch:
                 patch.setattr(audit,"record_required_action",AsyncMock(side_effect=RuntimeError("injected")))
                 check(await admin.post("/audit-logs/cleanup",json={"dry_run":False}),503)

@@ -1,2 +1,2 @@
-# Auto detect text files and perform LF normalization
+# 自動辨識文字檔，並以 LF 正規化換行。
 * text=auto

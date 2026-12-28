@@ -55,7 +55,7 @@ async def run(args):
     elif after_id != 0:
         raise ValueError('SCOPED_CURSOR_REQUIRED')
     operation = str(UUID(args.operation_id)) if args.operation_id else str(uuid4())
-    # Import the existing Model/Service only after explicit scope validation.
+    # 先完成明確的範圍驗證，再匯入既有 Model 與 Service。
     from app.services.recipient_cleanup_service import cleanup_recipients
     engine = create_async_engine(url)
     try:
@@ -66,8 +66,8 @@ async def run(args):
                     or actual[2] != approved['server_uuid']
                     or actual[3].rstrip('/\\') != approved['datadir'].rstrip('/\\')):
                 raise ValueError('RECIPIENT_CLEANUP_TARGET_MISMATCH')
-            # Keep this physical connection through the Service transaction;
-            # returning it to the pool before cleanup would lose verification.
+            # Service 的 Transaction 必須沿用這條實體連線；
+            # 若清理前先還回連線池，就失去先前已核對的來源依據。
             request = SimpleNamespace(state=SimpleNamespace(request_id=operation))
             result = await cleanup_recipients(db, request, after_id=after_id,
                 through_id=args.through_id, limit=args.limit, scan_limit=args.scan_limit,

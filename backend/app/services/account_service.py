@@ -10,6 +10,7 @@ from app.schemas.users import SellerApplicationRead, SellerApplicationList
 
 
 async def _lock_users(db, request, actor_id, target_id, required_role):
+    """鎖定操作者與目標會員後重驗權限；不能只信任請求進入時的登入狀態。"""
     # 固定順序鎖定，避免兩名管理員互相停用時鎖定順序相反。
     result = await db.execute(select(Users).where(Users.user_id.in_([actor_id, target_id]))
                               .order_by(Users.user_id).with_for_update()
@@ -99,6 +100,7 @@ async def review_seller_application(db, request, current_user, application_id, d
         application.reviewed_by = current_user.user_id
         application.reviewed_at = datetime.now(timezone.utc).replace(tzinfo=None)
         if decision == "approved":
+            # 角色更新與撤銷全部 Session 必須一起提交，不能讓舊憑證繼續使用。
             user.role_id = 2
             await revoke_all_sessions(db, user)
         await record_required_action(db, request, user_id=current_user.user_id, action="SELLER_REVIEW",
@@ -116,6 +118,7 @@ async def review_seller_application(db, request, current_user, application_id, d
 
 
 async def set_user_activation(db, request, current_user, user_id, is_active):
+    """一併處理啟用狀態、Session 與必要 Audit；重新啟用不恢復舊憑證。"""
     if current_user.role_id != 1:
         raise HTTPException(status_code=403, detail="僅 Admin 可以停用或重新啟用會員")
     try:

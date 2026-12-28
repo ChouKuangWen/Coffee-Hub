@@ -1,4 +1,4 @@
-"""Shared read-only recipient policy. No data reconstruction or database writes."""
+"""共用的唯讀收件資料規則；不回填缺漏資料，也不寫入資料庫。"""
 from datetime import datetime, timedelta, timezone
 
 TERMINAL = ('已取消', '已完成')
@@ -36,7 +36,7 @@ def recipient_state(order, at):
 
 
 def cleanup_status(order, at):
-    """Conservative write authorization; return only a fixed diagnostic code."""
+    """依可信期限與保全資料判斷可否清理；只回傳固定診斷碼，不自行補正資料。"""
     if order.recipient_cleared_at is not None:
         return 'ALREADY_CLEARED'
     if order.status not in TERMINAL:

@@ -184,7 +184,7 @@ def test_logout_between_authentication_and_sensitive_read_is_rejected(context):
     admin_context(context)
     target, result = target_result()
     context.db.execute.side_effect = [context.result, result, context.result]
-    # Dependency succeeds; the locked authorization check sees the revoked Session.
+    # 相依項目先通過，取得鎖後的授權重驗才看見 Session 已撤銷。
     context.env.token.verify_session.side_effect = [None, HTTPException(status_code=401, detail='Session revoked')]
     response = context.client.get('/users/8')
     assert response.status_code == 401

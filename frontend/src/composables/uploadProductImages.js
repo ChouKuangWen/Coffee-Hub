@@ -1,4 +1,4 @@
-// Keep a batch tied to one editor and identity. Never publish partial batch results.
+// 每批上傳綁定同一個編輯器與身分，不能發布部分成功的批次結果。
 export async function uploadProductImages(api, files, productId, isCurrent) {
   const urls = [];
   for (const file of files) {
@@ -10,9 +10,9 @@ export async function uploadProductImages(api, files, productId, isCurrent) {
     const form = new FormData();
     form.append('file', file);
     form.append('product_id', productId);
-    // Axios/browser supplies the multipart boundary.
-    // The shared client defaults to application/json. Clear that default so
-    // Axios does not serialize FormData as JSON and the browser adds boundary.
+    // multipart boundary 由 Axios 或瀏覽器產生。
+    // 共用客戶端預設使用 application/json，這裡須先清除該設定，
+    // 避免 Axios 把 FormData 序列化成 JSON，並讓瀏覽器正確附加 boundary。
     const response = await api.post('/upload/', form, { headers: { 'Content-Type': undefined } });
     if (!isCurrent()) return null;
     urls.push(response.data.image_url);

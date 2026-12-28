@@ -1,7 +1,7 @@
-"""Cross-batch acceptance on unique, explicitly isolated InnoDB schemas only.
+"""只在明確隔離且名稱唯一的 InnoDB Schema 進行跨 Batch 驗收。
 
-Never run init.sql's DROP/CREATE DATABASE, USE, seeds or real credentials.
-Physical destination identity remains a separate NOT RUN acceptance item.
+不執行 init.sql 的 DROP／CREATE DATABASE、USE 或種子資料，也不使用真實憑證。
+實體備份目的地身分仍是獨立的 NOT RUN 驗收項目。
 """
 import asyncio
 import contextvars
@@ -45,11 +45,11 @@ async def maintenance_scenario(env, monkeypatch, root):
             before = await state(sessions)
             async with gate.quiesce(sessions):
                 async def independent(coroutine):
-                    # A request from another Worker does not inherit the
-                    # controller's private admission context.
+                    # 來自另一個 Worker 的請求，不會繼承控制程序專用的通行身分；
+                    # 需使用獨立 Context 驗證此限制。
                     return await asyncio.create_task(coroutine, context=contextvars.Context())
-                # These are real HTTP handlers/Service admissions, not mocked
-                # gate results. Authentication occurred before maintenance.
+                # 執行實際 HTTP Handler 與 Service 通行檢查，不以 Mock 閘門結果代替；
+                # 認證發生在進入維護之前。
                 for client, method, path, body in (
                     (admin, 'post', '/audit-logs/cleanup', {'dry_run': False}),
                     (admin, 'post', '/upload/cleanup', {'dry_run': False}),
@@ -70,7 +70,7 @@ async def maintenance_scenario(env, monkeypatch, root):
                 assert set(ready.json()) == {'status', 'request_id'}
                 assert (await admin.get('/health')).json() == {'status': 'ok'}
                 assert await state(sessions) == before
-            # Only the owned successful controller may reopen the gate.
+            # 只有持有正確操作身分且成功完成的控制程序，才能重新開放閘門。
             assert (await admin.get('/health/ready')).status_code == 200
             assert (await buyer.get('/cart')).status_code == 200
             assert (await admin.get('/audit-logs')).status_code == 200
@@ -87,8 +87,8 @@ def test_phase5_fresh_init_and_all_migration_reruns_preserve_legacy_mysql(isolat
 async def migration_scenario():
     engine, _ = await database('coffeehub_phase5_init_')
     try:
-        # Migration 006 explicitly commits; use a connection, not a surrounding
-        # begin() context which forbids SQL after that deliberate Commit.
+        # Migration 006 會明確 Commit，因此使用連線執行，
+        # 不包在 Commit 後禁止繼續執行 SQL 的 begin() Context 內。
         async with engine.connect() as conn:
             script = Path('../database/init.sql').read_text(encoding='utf8')
             script = '\n'.join(line for line in script.splitlines() if not line.lstrip().startswith('--'))
@@ -158,8 +158,8 @@ async def readiness_scenario(env, monkeypatch, root):
             with monkeypatch.context() as patch:
                 patch.setattr(settings, 'IMAGE_ROOT', str(root / 'missing-local-root'))
                 await unavailable()
-            # Real TCP refusal, not an injected SQL/ready return value. Never
-            # stop the shared server or touch another test's database.
+            # 使用真實 TCP 連線遭拒，不注入 SQL 或 Ready 回傳值；
+            # 不停止共用伺服器，也不接觸其他測試的資料庫。
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
                 closed_port = sock.getsockname()[1]

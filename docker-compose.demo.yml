@@ -1,5 +1,5 @@
-# Use with integration + local Compose files, a unique project/env and NEW volumes.
-# Initialize the verified empty database once with the unchanged init.sql + seed.sql.
+# 搭配 integration 與 local Compose，使用獨立 project、環境設定及全新 Volume。
+# 確認資料庫為空後，才以既有 init.sql 與 seed.sql 初始化一次。
 services:
   frontend:
     build:

@@ -60,6 +60,7 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
 
 
 async def verify_session(db: AsyncSession, payload: dict, *, for_update=False):
+    """以資料庫中的 Session 判斷憑證是否仍有效，不只檢查 JWT 簽章。"""
     query = select(RefreshToken).where(
         RefreshToken.jti == payload["sid"], RefreshToken.user_id == int(payload["sub"]),
         RefreshToken.is_revoked.is_(False))
@@ -101,12 +102,13 @@ async def verify_refresh_token(token: str, db: AsyncSession) -> dict:
 
 
 async def revoke_all_sessions(db: AsyncSession, user):
-    # 與角色／狀態異動同一交易。版本遞增防止重新啟用後舊 JWT 復活。
+    # 與角色或啟用狀態的異動放在同一筆 Transaction。
+    # 遞增版本並撤銷 Session，確保重新啟用帳號後，舊 JWT 仍不能恢復使用。
     user.token_version += 1
     await db.execute(update(RefreshToken).where(RefreshToken.user_id == user.user_id)
                      .values(is_revoked=True))
 
 
 async def revoke_tokens(db: AsyncSession, access_jti: str, refresh_jti: str):
-    # sid 撤銷會讓該會話所有新舊 access（包括刷新前）一併失效，不影響其他裝置。
+    # 撤銷 sid 會讓同一 Session 刷新前後的 Access Token 一併失效；其他裝置不受影響。
     await db.execute(update(RefreshToken).where(RefreshToken.jti == refresh_jti).values(is_revoked=True))

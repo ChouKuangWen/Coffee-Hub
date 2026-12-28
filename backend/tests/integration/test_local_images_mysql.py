@@ -1,4 +1,4 @@
-"""Real isolated MySQL + real temporary local files; no cloud or existing directories."""
+"""使用真實隔離 MySQL 與本機暫存檔，不存取雲端或既有圖片目錄。"""
 import asyncio
 import importlib.util
 import os
@@ -125,7 +125,7 @@ async def scenario(env, monkeypatch, root):
             now[0] += timedelta(days=2)
             check(await seller.patch(path,json={'main_image':new['image_url']}))
             assert (await asset(old['image_id'])).cleanup_after >= now[0] + timedelta(days=30)
-            # Interrupted storage publication leaves a traceable intent, never a false ready.
+            # 儲存發布中斷後須留下可追查的意圖，不能誤標 ready。
             with monkeypatch.context() as patch:
                 def fail(*args):
                     raise OSError('rename unavailable')
@@ -135,7 +135,7 @@ async def scenario(env, monkeypatch, root):
             async with sessions() as db:
                 failed_asset = (await db.execute(select(ImageAsset).where(ImageAsset.state=='uploading'))).scalar_one()
                 assert failed_asset.cleanup_after is None and failed_asset.last_error == 'UPLOAD_UNCONFIRMED'
-            # Independent Sessions race association against due cleanup. Either winner is safe.
+            # 用獨立 Session 讓圖片關聯與到期清理競爭，任何一方先完成都必須安全。
             now[0] += timedelta(days=31)
             cleanup, association = await asyncio.gather(
                 admin.post('/upload/cleanup',json={'dry_run':False}),
@@ -151,7 +151,7 @@ async def scenario(env, monkeypatch, root):
                 assert row.state in ('deleting','deleted') and product['main_image'] != old['image_url']
             assert (await asset(orphan['image_id'])).state == 'ready'
             assert (await asset(orphan['image_id'])).cleanup_after is None
-            # A different scope cannot claim or delete local files.
+            # 不同 storage_scope 不能接管或刪除本機檔案。
             with monkeypatch.context() as patch:
                 patch.setattr(image_service.settings,'IMAGE_STORAGE_SCOPE','other-images')
                 assert check(await admin.post('/upload/cleanup',json={'dry_run':False}))['candidates'] == 0
@@ -163,7 +163,7 @@ async def scenario(env, monkeypatch, root):
                 swapped = await seller.patch(path,json={'main_image':orphan['image_url'],'sub_images':[new['image_url']]})
                 assert check(swapped,409)['code'] == 'IMAGE_REFERENCE_INVALID'
             check(await seller.patch(path,json={'sub_images':[]}))
-            # Physical delete succeeded but audit finalization failed: retry accepts only same missing object.
+            # 實體刪除成功但 Audit 收尾失敗時，重試只接受原本同一物件已不存在的情況。
             check(await seller.patch(path,json={'main_image':orphan['image_url']}))
             check(await seller.patch(path,json={'main_image':new['image_url']}))
             now[0] += timedelta(days=31)
@@ -180,8 +180,8 @@ async def scenario(env, monkeypatch, root):
             now[0] += timedelta(hours=25)
             check(await admin.post('/upload/cleanup',json={'dry_run':False}))
             assert (await asset(orphan['image_id'])).state == 'deleted'
-            # A hold committed precisely after DELETE_INTENT must win before
-            # touching storage. This reproduces the formerly unlocked window.
+            # 在 DELETE_INTENT 之後立即 Commit 的保全，必須在接觸儲存端前生效；
+            # 這個案例重現先前 Commit 後未重新持鎖的時間空隙。
             held = check(await upload(seller,pid))
             check(await seller.patch(path,json={'main_image':held['image_url']}))
             check(await seller.patch(path,json={'main_image':new['image_url']}))
@@ -206,9 +206,9 @@ async def scenario(env, monkeypatch, root):
             row = await asset(held['image_id'])
             assert row.is_held and row.state=='deleting'
             assert LocalImageStorage(root).inspect_object(row.object_name) == row.content_sha256
-            # A deleting asset remains unavailable for new references.
+            # deleting 資產不能接受新的圖片引用。
             check(await seller.patch(path,json={'main_image':new['image_url'],'sub_images':[held['image_url']]}),409)
-            # Admin revocation in the same window must also prevent physical deletion.
+            # 在相同時間空隙撤銷 Admin，也必須阻止實體刪除。
             async with sessions() as db:
                 row = await db.get(ImageAsset,held['image_id'])
                 row.is_held = False
@@ -229,7 +229,7 @@ async def scenario(env, monkeypatch, root):
                 patch.setattr(AsyncSession,'commit',revoke_after_intent)
                 check(await admin.post('/upload/cleanup',json={'dry_run':False}),401)
             assert fired and LocalImageStorage(root).inspect_object(row.object_name) == row.content_sha256
-            # Migration read-only inspection accepts already-scoped local rows without inventing buckets.
+            # Migration 唯讀檢查須接受已有可信 scope 的 Local 資料，不補造 bucket。
             spec = importlib.util.spec_from_file_location('image_migration_local','../database/migrations/006_image_storage.py')
             migration = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(migration)
@@ -259,13 +259,13 @@ async def scenario(env, monkeypatch, root):
                 result = (await conn.execute(text("SELECT storage_backend,storage_scope,bucket,generation,public_url "
                     "FROM image_assets WHERE image_id=:id"),{'id':legacy_id})).one()
                 assert tuple(result) == ('gcs','approved-old-bucket','approved-old-bucket',42,legacy_url)
-                # A same-name non-unique index cannot be mistaken for UNIQUE.
+                # 同名的非唯一索引不能被誤認為 UNIQUE 約束。
                 await conn.execute(text("ALTER TABLE image_assets DROP INDEX uq_image_asset_object, "
                     "ADD INDEX uq_image_asset_object(storage_backend,environment,storage_scope,object_name)"))
                 with pytest.raises(ValueError,match='UNEXPECTED_IMAGE_IDENTITY_INDEX'):
                     await migration.migrate(conn,apply=True)
                 await conn.rollback()
-                # Reject an already-scoped but untrusted URL before changing nullable columns.
+                # 即使已有 scope，URL 不可信時也須在調整可空欄位前拒絕。
                 await conn.execute(text("ALTER TABLE image_assets DROP INDEX uq_image_asset_object, "
                     "ADD UNIQUE KEY uq_image_asset_object(storage_backend,environment,storage_scope,object_name), "
                     "MODIFY storage_scope VARCHAR(100) NULL"))
@@ -282,7 +282,7 @@ async def scenario(env, monkeypatch, root):
                     {'url':legacy_url,'id':legacy_id})
                 await conn.commit()
                 await migration.migrate(conn,apply=True)
-                # Simulate an old NULL-bucket index permitting duplicate Local identities.
+                # 模擬舊版可空 bucket 索引未能阻止 Local 物件身分重複的情況。
                 await conn.execute(text("ALTER TABLE image_assets DROP INDEX uq_image_asset_object, "
                     "ADD UNIQUE KEY uq_image_asset_object(bucket,object_name)"))
                 duplicate = str(uuid4())

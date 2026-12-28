@@ -1,8 +1,7 @@
-"""Controlled MySQL/Local logical backup and isolated restore.
+"""受控的 MySQL／本機圖片邏輯備份與隔離還原。
 
-All access goes through the durable maintenance barrier. The bounded logical
-format preserves MySQL DDL and typed rows, without a plaintext SQL dump on disk.
-Source/target approval comes from host configuration, never an HTTP request.
+透過持久化維護閘門協調存取。限制大小的備份格式保留 MySQL DDL 與資料型別，
+不將明文 SQL Dump 寫入磁碟。來源與目標須由 Host 設定核准，不接受 HTTP 請求指定。
 """
 import asyncio
 import base64
@@ -63,7 +62,7 @@ def table_digest(table):
 
 async def inventory(db):
     from app.models import Base
-    from app.models.audit_log import AuditLog  # register the audit table
+    from app.models.audit_log import AuditLog  # 匯入以註冊 Audit 資料表的 ORM 定義。
     tables = (await db.execute(text('SELECT TABLE_NAME,ENGINE,TABLE_TYPE FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE()'))).all()
     if ({r[0] for r in tables} != set(Base.metadata.tables) | {'schema_migrations'}
             or any(r[1] != 'InnoDB' or r[2] != 'BASE TABLE' for r in tables)):
@@ -91,15 +90,14 @@ async def capture_database(db):
         if name != 'schema_migrations' and set(writable) != {c.name for c in Base.metadata.tables[name].columns if c.computed is None}:
             raise BackupError('BACKUP_SCHEMA_REVIEW_REQUIRED')
         fields = ','.join(f'`{c}`' for c in writable)
-        # Refuse oversized records on the server before fetching a TEXT/BLOB
-        # row into Python. COUNT also bounds container/row overhead for many
-        # tiny records; streaming alone does not bound a single large row.
+        # 先由 MySQL 檢查大小，再將 TEXT／BLOB 載入 Python。
+        # 筆數也要設限，避免大量小筆資料的額外記憶體開銷；串流本身無法限制單筆大小。
         length = '+'.join(f'COALESCE(OCTET_LENGTH(`{c}`),0)' for c in writable)
         estimated = (await db.execute(text(f'SELECT COALESCE(SUM({length}),0)+COUNT(*)*{64+len(writable)*16} FROM `{name}`'))).scalar_one()
         if estimated > MAX_PACKAGE // 4 - size:
             raise BackupError('BACKUP_SIZE_LIMIT')
         table = {'ddl': ddl, 'columns': writable, 'rows': []}
-        # stream_results prevents an unbounded client-side SELECT buffer.
+        # 使用串流讀取，避免 SELECT 結果一次全部緩存在應用程式記憶體中。
         stream = await db.stream(text(f'SELECT {fields} FROM `{name}`'))
         async for row in stream:
             encoded = [pack(v) for v in row]
@@ -143,8 +141,8 @@ def validate_history(tables):
         own = [item for item in items.values() if item['order_id'] == order['order_id']]
         if own and sum((item['price'] * item['quantity'] for item in own), Decimal(0)) != order['total']:
             raise BackupError('ORDER_TOTAL_REVIEW_REQUIRED')
-        # Legacy missing evidence is retained, never fabricated. New checkout
-        # records with a fingerprint version must have complete DEDUCT evidence.
+        # 舊單缺少證據時保留缺漏，不補造紀錄；新版具有結帳內容驗證碼版本的訂單，
+        # 則必須具備完整 DEDUCT 證據。
         if order.get('checkout_fingerprint_version') is not None and any(i['order_item_id'] not in deducted for i in own):
             raise BackupError('STOCK_EVIDENCE_REVIEW_REQUIRED')
 
@@ -221,25 +219,24 @@ def verify_container(scope):
                 or scope['db_host_root'].rstrip('/') not in mounts
                 or not any(int(b['HostPort']) == scope['connection_port'] for b in bindings)):
             raise ValueError()
-        # The configured server UUID is also read over the independently pinned
-        # SQL connection. Container identity + mount + UUID must all match.
+        # 另外從已確認的 SQL 連線讀取伺服器 UUID；
+        # 容器身分、掛載來源與 UUID 必須全部相符，不能只相信設定檔。
     except Exception:
         raise BackupError('BACKUP_COMPOSE_IDENTITY_MISMATCH') from None
 
 
 async def backup(sessions, scope, destination, key, *, retry_delay, report,
                  source_verifier=verify_source, destination_verifier=verify_destination):
-    """report is a required durable safe event sink (first failure is an alert).
+    """report 必須可靠保存安全的事件紀錄，第一次失敗就須發出告警。
 
-    Delay is an explicitly approved host setting; no implicit retry interval.
-    All attempts stay under the same exclusive barrier, with full revalidation.
+    補試間隔由 Host 明確核准，不在程式內自行設定預設值。
+    來源與目的地預檢先於維護；進入維護後的備份嘗試才共用排他屏障，並逐次重驗。
     """
     if type(retry_delay) not in (int, float) or not 0 <= retry_delay <= 60:
         raise BackupError('BACKUP_RETRY_INTERVAL_UNAPPROVED')
     if source_verifier is not verify_source or destination_verifier is not verify_destination:
-        # No production command/JSON switch can replace a verifier. Internal
-        # test adapters are restricted to the existing isolated test DB and
-        # TEMP filesystem too, not merely a self-declared environment string.
+        # 正式命令與 JSON 設定不能替換裝置驗證器。測試替身也必須通過
+        # 隔離資料庫與暫存目錄的實際身分檢查，不能只靠自稱 test 的設定。
         temporary=Path(tempfile.gettempdir()).resolve()
         expected=os.environ.get('COFFEEHUB_TEST_MYSQL_DATADIR','').rstrip('/')
         async with sessions() as test_db:
@@ -252,8 +249,8 @@ async def backup(sessions, scope, destination, key, *, retry_delay, report,
                 or not all(Path(p).resolve().is_relative_to(temporary) for p in (scope['image_root'],destination['root']))):
             raise BackupError('BACKUP_TEST_ADAPTER_NOT_ALLOWED')
     backup_id = str(uuid4())
-    # Identity and destination checks precede even the maintenance-state write.
-    # A wrong server or missing disk must not close an unrelated database.
+    # 在寫入維護狀態前就檢查來源與目的地，
+    # 避免伺服器指定錯誤或備份磁碟缺少時，反而封鎖無關資料庫。
     first_attempt = 1
     for first_attempt in range(1,4):
         started = now().isoformat()
@@ -302,9 +299,9 @@ async def backup(sessions, scope, destination, key, *, retry_delay, report,
                     encrypted = encrypt_package(package, key)
                     if decrypt_package(encrypted, key) != package:
                         raise BackupError('BACKUP_READBACK_FAILED')
-                    # Detect out-of-band changes instead of accepting a mixed
-                    # image/database point. All managed writers hold leases.
-                    await db.rollback()  # fresh read view, not the old snapshot
+                    # 再次比對資料與圖片，偵測未經通行鎖的外部修改；
+                    # 不接受資料庫與圖片分屬不同時間點的混合備份。
+                    await db.rollback()  # 重新建立讀取快照，不沿用先前的舊值。
                     again, versions = await capture_database(db)
                     if again != tables or versions != migrations or capture_images(again, scope['image_root'], scope) != images:
                         raise BackupError('BACKUP_SOURCE_CHANGED')
@@ -316,6 +313,7 @@ async def backup(sessions, scope, destination, key, *, retry_delay, report,
                     publication_started = True
                     await asyncio.to_thread(publish, destination['root'], backup_id + '.chbackup', encrypted)
                     await maintenance.check_controller()
+                # verified 表示備份內容已驗證；退出維護仍可能失敗，不能視為整體作業成功。
                 await report({'backup_id': backup_id, 'attempt': attempt, 'status': 'verified',
                     'started_at': started, 'finished_at': now().isoformat(), 'code': None, 'alert': False})
                 return package['manifest']
@@ -398,10 +396,10 @@ def validate_package(package):
 
 
 async def restore_database(db, tables):
-    """Fresh schema only. Keep FK checking enabled; parent order comes from ORM.
+    """只還原到全新 Schema；依 ORM 的相依順序先匯入父表，全程保留 FK 檢查。
 
-    maintenance_control is created first in a blocked state before any business
-    rows are imported. A crash/DDL auto-Commit never makes the target readable.
+    匯入業務資料前，先建立封鎖中的 maintenance_control。
+    即使程序中斷或 DDL 自動 Commit，也不能讓還原目標開放查詢。
     """
     await db.execute(text("SET SESSION time_zone='+00:00'"))
     if (await db.execute(text('SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE()'))).scalar_one():
@@ -410,8 +408,8 @@ async def restore_database(db, tables):
     await db.execute(text("INSERT INTO maintenance_control(id,state,owner) VALUES(1,'restore_blocked',:owner),(2,'barrier',NULL)"), {'owner': str(uuid4())})
     await db.commit()
     from app.models import Base
-    # JSON object order is not a dependency order (canonical encryption sorts
-    # keys). Explicit parent-first import keeps all FK constraints enabled.
+    # JSON 欄位順序不等於資料表相依順序，加密前的標準化還會排序鍵值。
+    # 明確先匯入被參照的資料表，才能全程保留 FK 檢查。
     for name in [t.name for t in Base.metadata.sorted_tables] + ['schema_migrations']:
         table = tables[name]
         if name == 'maintenance_control':
@@ -422,11 +420,11 @@ async def restore_database(db, tables):
             binds = ','.join(f':v{i}' for i in range(len(table['columns'])))
             values = [{f'v{i}': unpack(v) for i, v in enumerate(row)} for row in table['rows']]
             await db.execute(text(f'INSERT INTO `{name}` ({columns}) VALUES({binds})'), values)
-        await db.commit()  # target is still inaccessible; DDL already commits
+        await db.commit()  # 目標仍封鎖查詢；DDL 已自行 Commit。
 
 
 async def privacy_and_sessions(sessions, policy, *, at):
-    """A current approved overlay is required; backup-era holds are insufficient."""
+    """必須套用目前有效且已核准的保全資料；不能只沿用備份當時的保全狀態。"""
     from app.models.orders import Orders
     from sqlalchemy import select
     from app.services.recipient_lifecycle import cleanup_status, values, TERMINAL, utc
@@ -443,8 +441,8 @@ async def privacy_and_sessions(sessions, policy, *, at):
         if not (set(holds) | set(cleared)).issubset(ids) or set(holds) & set(cleared):
             raise BackupError('RESTORE_PRIVACY_POLICY_MISMATCH')
         for order in orders:
-            # Include the historical timestamp in any flush, including the
-            # required cleanup Audit helper's explicit flush below.
+            # 每次 flush 都明確保留歷史時間，包含下方必要 Audit 寫入所觸發的 flush，
+            # 避免個資維護被誤記為訂單狀態變更。
             flag_modified(order,'status_updated_at')
             if order.recipient_cleared_at and any(v is not None for v in values(order)):
                 raise BackupError('RESTORE_CLEARED_DATA_CONFLICT')
@@ -473,6 +471,7 @@ async def privacy_and_sessions(sessions, policy, *, at):
                 raise BackupError('RESTORE_PRIVACY_REVIEW_REQUIRED')
         await db.flush()
         await db.execute(text('UPDATE refresh_tokens SET is_revoked=1'))
+        # 還原會帶回舊憑證資料；撤銷 Session 並遞增版本，避免舊 JWT 再次取得授權。
         await db.execute(text('UPDATE users SET token_version=token_version+1'))
         await db.commit()
     through = max(ids, default=0)
@@ -490,10 +489,11 @@ async def privacy_and_sessions(sessions, policy, *, at):
 
 
 async def restore(sessions, package, target, policy, *, target_verifier, functional_check):
-    """Target verifier and core checks are host-controlled code, never API input.
+    """目標驗證器與核心檢查由 Host 控制，不接受 API 輸入。
 
-    Keep restore_blocked on every failure; release only after all checks return.
-    No automatic schema deletion, source overwrite or cleanup of partial restore.
+    還原期間保持 restore_blocked，所有檢查通過後才嘗試開放。
+    若最後解除封鎖的 Commit 結果不明，須另行查證資料庫狀態，不能保證仍封鎖。
+    不自動刪除 Schema、覆蓋來源或清除部分還原資料。
     """
     validate_package(package)
     await target_verifier(sessions, target, package['manifest'])
@@ -516,7 +516,7 @@ async def restore(sessions, package, target, policy, *, target_verifier, functio
         store.upload_bytes(key, base64.b64decode(encoded, validate=True))
     if capture_images(package['tables'], root, target) != package['images']:
         raise BackupError('RESTORE_IMAGE_VERIFICATION_FAILED')
-    # Controller context is scoped to this isolated target's verification only.
+    # 維護控制身分只在本次隔離還原目標的驗證期間有效。
     token = maintenance._controller.set(True)
     try:
         await privacy_and_sessions(sessions, policy, at=now())
@@ -537,11 +537,10 @@ async def restore(sessions, package, target, policy, *, target_verifier, functio
 
 
 async def validate_core_apis(sessions, credentials):
-    """Run actual ASGI/auth/DTO paths in this standalone maintenance process.
+    """在獨立維護程序中，實際執行 ASGI、認證與 DTO 流程。
 
-    Operator supplies existing isolated verification accounts via environment.
-    No auth override, fabricated user, bypass token or credentials in reports.
-    Revoke verification sessions too before the restored service is released.
+    維護人員透過環境設定提供既有的隔離驗證帳號；不替換認證、補造使用者或提供繞過 Token。
+    報告不記錄憑證；還原服務開放前，驗證過程建立的 Session 也要撤銷。
     """
     import httpx
     from app.main import app

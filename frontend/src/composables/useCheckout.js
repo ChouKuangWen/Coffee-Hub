@@ -36,7 +36,7 @@ export function useCheckout(api, auth, cart, {
   const stop = watch(() => identity(auth), (owner, previous) => {
     if (previous && (owner || auth.isLoggedIn)) {
       const [id, role] = previous.split(':');
-      try { storage?.removeItem(checkoutStorageKey({ user_id: Number(id), role_id: Number(role) })); } catch { /* unavailable */ }
+      try { storage?.removeItem(checkoutStorageKey({ user_id: Number(id), role_id: Number(role) })); } catch { /* 儲存功能可能無法使用。 */ }
     }
     reset();
   }, { flush: 'sync' });
@@ -74,14 +74,14 @@ export function useCheckout(api, auth, cart, {
   }
   async function refreshCart(ticket, owner) {
     let refreshed = false;
-    try { refreshed = await cart.fetchCart(true); } catch { /* A confirmed order stays successful. */ }
+    try { refreshed = await cart.fetchCart(true); } catch { /* 訂單已確認成功；購物車更新失敗不能將它改判為失敗。 */ }
     if (valid(ticket, owner) && !refreshed)
       message.value += ' 購物車尚未重新載入，請稍後手動更新。';
   }
   async function accept(data, summary, ticket, owner) {
     if (!valid(ticket, owner)) return;
     if (!confirmedOrder(data, summary)) throw new Error('unconfirmed response');
-    // Keep only fields displayed by this page, never retain the returned recipient.
+    // 只保留此頁需要顯示的訂單欄位，不留下回應中的收件資料。
     result.value = { order_id: data.order_id, status: data.status, total: data.total,
       currency: data.currency, items: summary ? [] : (data.items || []).map(item => ({
         order_item_id: item.order_item_id, product_name: item.product_name,
@@ -145,6 +145,7 @@ export function useCheckout(api, auth, cart, {
         phase.value = 'rejected'; message.value = '選取品項、數量或商品資料已變更，請重新確認後再結帳。'; return;
       }
       const attempt = uuid(); if (!uuidPattern.test(attempt)) throw new Error('UUID unavailable');
+      // 固定本次內容，只留在記憶體；使用者重試時必須沿用原鍵與原內容。
       payload = Object.freeze({ checkout_key: attempt,
         items: Object.freeze(items.map(item => Object.freeze({ cart_item_id: item.cart_item_id, quantity: item.quantity }))),
         recipient: Object.freeze(Object.fromEntries(['name', 'phone', 'address'].map(field => [field, recipient.value[field].trim()]))) });

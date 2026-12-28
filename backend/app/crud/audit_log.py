@@ -1,4 +1,4 @@
-"""Compatibility entry: same transaction, no swallowed audit failures."""
+"""相容入口沿用同一筆 Transaction；Audit 寫入失敗必須向外傳遞。"""
 from app.services.audit_log_service import record_required_action
 
 

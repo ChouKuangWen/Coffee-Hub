@@ -11,7 +11,7 @@ const errors = {
   TRANSACTION_RETRY: '交易已回滾，請確認最新狀態後再操作。',
 };
 
-// Each mounted page owns its data. No persistent or cross-role order cache.
+// 每次進入頁面各自管理資料，不持久保存訂單，也不在不同角色間共用快取。
 export function useOrders(api, auth, context) {
   const items = ref([]), total = ref(0), page = ref(1), limit = ref(25);
   const detail = ref(null), history = ref([]), loading = ref(false), processing = ref(false);
@@ -73,8 +73,8 @@ export function useOrders(api, auth, context) {
     clearView(); loading.value = true;
     if (!keepMessage) { error.value = ''; if (!needsRefresh.value) notice.value = ''; requestId.value = ''; }
     try {
-      // An uncertain write must not read back using a cached identity. Keep
-      // the recovery gate until both identity and the latest order are read.
+      // 寫入結果不明時，不能沿用快取身分查證。
+      // 先重新確認身分並讀取最新訂單，才能解除待查證狀態。
       if (needsRefresh.value) {
         const verified = await auth.checkAuth();
         if (!current(version, key)) return false;
@@ -89,7 +89,7 @@ export function useOrders(api, auth, context) {
         }
         const response = await api.get(`/orders/${id}`, context.mode === 'sales' ? { params: { sales: true } } : {});
         if (!current(version, key)) return false;
-        // Legacy sales intentionally have no header total, recipient or general history.
+        // 舊混合單的銷售檢視刻意不提供整單總額、收件資料或一般取消歷史。
         if (context.mode === 'sales' && response.data.legacy) {
           detail.value = response.data;
         } else {
@@ -129,7 +129,7 @@ export function useOrders(api, auth, context) {
     const applicationId = pending.value?.cancellation_id;
     const ticket = ++mutation;
     processing.value = true; fieldError.value = ''; error.value = ''; notice.value = ''; requestId.value = '';
-    // Keep a submitted snapshot only in this closure; no automatic mutation replay.
+    // 已提交內容的快照只留在本次閉包，不自動重送異動。
     const config = { noAutoReplay: true };
     try {
       if (kind === 'request') await api.post(`/orders/${id}/cancellation-requests`, { reason: why }, config);
@@ -152,7 +152,7 @@ export function useOrders(api, auth, context) {
           auth.orderOutcomeUncertain = true;
           notice.value = '尚無法確認這次操作是否完成。請重新查證登入身分及目前訂單狀態，核對後再決定後續操作。';
         }
-        // Read back uncertain or conflicting outcomes; never resend POST/PATCH.
+        // 結果不明或發生衝突時重新查證，不自動重送 POST／PATCH。
         if (status === 409 || status === 503 || !status || status === 401) await load(page.value, { keepMessage: true });
       }
     } finally { if (!disposed && ticket === mutation && key === scope()) processing.value = false; }

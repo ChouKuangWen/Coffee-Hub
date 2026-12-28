@@ -1,4 +1,4 @@
-"""Persistent gate plus a separate InnoDB reader/writer lease row."""
+"""資料庫持久保存維護閘門，並使用另一筆 InnoDB 資料列協調共用鎖與排他鎖。"""
 from sqlalchemy import Column, Integer, BigInteger, String, DateTime, event, DDL
 from app.models.base import Base
 
@@ -17,7 +17,7 @@ event.listen(MaintenanceControl.__table__, 'after_create', DDL(
 
 
 class MaintenanceOperation(Base):
-    """Durable admission journal: losing a lease must not imply completion."""
+    """持久保存已通行的操作；失去鎖不代表操作已完成。"""
     __tablename__ = 'maintenance_operations'
     operation_id = Column(String(36), primary_key=True)
     lease_connection_id = Column(BigInteger, nullable=False)

@@ -32,6 +32,7 @@ class GCPStorage:
                              or (expiry is not None and expiry > datetime.now(timezone.utc)))}
 
     def delete_generation(self, bucket, object_name, generation):
+        """只刪除已核對的 GCS 物件版本，避免同名物件被替換後遭到誤刪。"""
         blob = self._blob(bucket, object_name)
         try:
             blob.delete(if_generation_match=generation, timeout=30)

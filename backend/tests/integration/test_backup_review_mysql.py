@@ -1,5 +1,5 @@
-"""Independent regression: real processes, killed lease, partial DDL and data.
-All databases come from the existing explicitly isolated MySQL fixture.
+"""獨立回歸測試：使用真實程序、終止鎖連線、部分 DDL 與資料驗證。
+所有資料庫均由既有、明確隔離的 MySQL Fixture 建立。
 """
 import asyncio
 from datetime import datetime, timezone
@@ -101,7 +101,7 @@ async def process_scenario(env,monkeypatch,lost):
             if lost:
                 async def verified():return True
                 await gate.recover(sessions,owner,verified,reconciled_operations=operations if lost=='crash' else ())
-            # Loss of the controller's exclusive connection must also stop it.
+            # 控制程序失去排他鎖連線時，也必須停止繼續操作。
             with pytest.raises(gate.MaintenanceUnavailable,match='CONTROLLER_UNCONFIRMED'):
                 async with gate.quiesce(sessions):
                     lease,_,_=gate._controller.get()
