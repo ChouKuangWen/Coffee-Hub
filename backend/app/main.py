@@ -1,5 +1,5 @@
 # backend/app/main.py
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -65,7 +65,8 @@ async def auth_http_error(request, exc):
     member_read = member_read_request(request)
     profile_update = profile_update_request(request)
     account_lifecycle = account_lifecycle_request(request)
-    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle and not product_request and not image_request and not cart_request and not checkout_request and not order_read and not order_lifecycle:
+    audit_request = request.url.path in ('/audit-logs', '/audit-logs/cleanup')
+    if not request.url.path.startswith("/auth/") and not member_read and not profile_update and not account_lifecycle and not product_request and not image_request and not cart_request and not checkout_request and not order_read and not order_lifecycle and not audit_request:
         return await http_exception_handler(request, exc)
     login_entry = request.url.path in ("/auth/login", "/auth/admin/login")
     code = {
@@ -107,6 +108,10 @@ async def auth_http_error(request, exc):
         code = getattr(exc, 'lifecycle_code', None) or {
             401: 'AUTH_INVALID', 403: 'ROLE_FORBIDDEN', 404: 'RESOURCE_NOT_FOUND',
             409: 'ORDER_STATE_CONFLICT', 422: 'INVALID_INPUT', 503: 'AUDIT_UNAVAILABLE'}.get(exc.status_code)
+    if audit_request:
+        code = getattr(exc, 'audit_code', None) or {
+            401: 'AUTH_INVALID', 403: 'ROLE_FORBIDDEN', 422: 'INVALID_INPUT',
+            503: 'AUDIT_UNAVAILABLE'}.get(exc.status_code)
     if code is None:
         return await http_exception_handler(request, exc)
     return JSONResponse(status_code=exc.status_code, content={
@@ -128,7 +133,8 @@ async def safe_validation_error(request, exc):
             or request.url.path.startswith('/upload/')
             or request.url.path == '/cart' or request.url.path.startswith('/cart/')
             or request.url.path == '/orders/' or request.url.path.startswith('/orders/checkout-result/')
-            or order_read_request(request) or order_lifecycle_request(request)):
+            or order_read_request(request) or order_lifecycle_request(request)
+            or request.url.path in ('/audit-logs', '/audit-logs/cleanup')):
         forbidden = profile_update_request(request) and any(error['type'] == 'extra_forbidden' for error in exc.errors())
         content.update(code="FIELD_FORBIDDEN" if forbidden else "INVALID_INPUT",
                        request_id=getattr(request.state, "request_id", None))
@@ -165,6 +171,20 @@ def health_check():
     return {"status": "ok"}
 
 
+from app.models.base import get_db
+
+
+@app.get('/health/ready')
+async def readiness(request: Request, db=Depends(get_db)):
+    from app.services.readiness_service import ready
+    if await ready(db):
+        return JSONResponse({'status': 'ready'}, headers={'Cache-Control': 'no-store'})
+    from uuid import uuid4
+    return JSONResponse({'status': 'not_ready',
+        'request_id': getattr(request.state, 'request_id', None) or str(uuid4())},
+        status_code=503, headers={'Cache-Control': 'no-store'})
+
+
 """ 註冊中介軟體 """
 #1. CORS Middleware: 處理跨域請求 (必須保持在 CSP 之前)，可依需求修改 CORS 設定
 cookie_options()  # Fail early on unsafe deployment configuration.
@@ -190,4 +210,6 @@ app.include_router(order_items.router, prefix="/order_items", tags=["Orders"])
 app.include_router(upload.router, prefix="/upload", tags=["Upload"])
 app.include_router(cart.router, prefix="/cart", tags=["Cart"])
 app.include_router(audit_logs.router, prefix="/audit-logs", tags=["Audit"])
+from app.core.maintenance_middleware import MaintenanceMiddleware
+app.add_middleware(MaintenanceMiddleware)
 app.middleware("http")(request_id_middleware)

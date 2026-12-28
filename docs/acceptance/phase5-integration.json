@@ -1,0 +1,932 @@
+{
+  "phase": "Phase 5 cross-batch integration acceptance",
+  "date": "2026-12-24",
+  "timezone": "Asia/Taipei",
+  "recorded_at": "2026-12-24T10:58:43.202714+08:00",
+  "git": {
+    "head": "f6736a839855c21dd14fb6d3b09c455920661adf",
+    "branch": "feature/coffeehub-implementation-phase5",
+    "staging": "empty",
+    "working_tree": "Batch 1-4 Diff preserved; this acceptance adds one cross-batch test file and this summary; no Commit/Push/Merge"
+  },
+  "conclusions": {
+    "program_and_executed_isolated_scope": "PASS",
+    "production_environment": "NOT RUN",
+    "phase5_complete_specification": "NOT RUN",
+    "complete_specification_reason": "Required real independent backup destination, formal daily backup, monthly drill and related operational evidence remain incomplete; they are not waived.",
+    "limited_portfolio_commit_pr_readiness": "PASS",
+    "readiness_condition": "Candidate only for explicitly limited tested implementation; user review/approval still required. No claim of full Phase 5 or production acceptance; no Commit/PR executed."
+  },
+  "environment": {
+    "os": "Windows",
+    "python": "3.12.2",
+    "node": "22.15.0",
+    "vite": "7.3.8",
+    "docker": "28.3.2",
+    "mysql": "8.0.46",
+    "chrome": "Chrome/159.0.8154.108",
+    "https": "Uvicorn test-only certificate and pinned Chrome SPKI, Secure HttpOnly Cookies and CSRF retained. Nginx deployment not tested in this batch.",
+    "isolation": "Dedicated existing Compose MySQL test container, fresh unique schemas, separate temporary image/report roots and Chrome Profile, fictional accounts. Browser frontend explicitly built with same-origin API; external DNS blocked."
+  },
+  "data": {
+    "all_fictional": true,
+    "schema_policy": "Fresh unique schemas on approved isolated MySQL8 datadir; no DROP DATABASE, no daily/production schema.",
+    "fixture_scales": {
+      "audit_browser_seed_rows": 30,
+      "basic_audit_fixture_users": 4,
+      "restore_fixture_orders": 3,
+      "restore_fixture_stock_movements": 6,
+      "recipient_cursor_protected_or_unknown_rows": 1000,
+      "recipient_cursor_eligible_rows": 105,
+      "outside_approved_cursor_insert": 1
+    },
+    "scale_note": "These are per-case fixture counts, not a combined dataset or load-test claim.",
+    "concurrency": "Independent InnoDB sessions and two independent Python worker processes; coordinated events/barriers; real lease termination, row-lock and fault injection."
+  },
+  "migrations": [
+    "006_image_storage",
+    "007_checkout_core",
+    "008_order_cancellation",
+    "009_maintenance_control"
+  ],
+  "results": {
+    "backend_unit": {
+      "pass": 493,
+      "fail": 0,
+      "skipped": 5,
+      "report_sha256": "1459af62481aa4cdbd67859446c9c0523a34ce395e1d4fc95de2dc701b7b4b44"
+    },
+    "mysql_integration": {
+      "pass": 65,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "8b71693f95760b294daf73d15fb501e8750978814000f27a6db374e527f9d28e"
+    },
+    "frontend": {
+      "pass": 206,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "2f3ba1503f698fdbf9e310576d11a22f1ff4e13439d98346607894f378baa400"
+    },
+    "chrome_https": {
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "82ca6801f42c1e5d47d214935a15d45d77c5a8fc332f463830c9a26502a3a25f"
+    },
+    "chrome_named_checks": {
+      "pass": 16,
+      "not_run": 1,
+      "counting": "Nested checks within one scenario; do not add to scenario totals."
+    },
+    "docker_mysql_restart": {
+      "id": "P5-DOCKER-01",
+      "status": "PASS",
+      "checks": [
+        "Existing isolated MySQL container restart retains InnoDB state",
+        "DECIMAL, Unicode, NULL and recovery_required marker retained"
+      ],
+      "limits": [
+        "Not a full app/Nginx rebuild",
+        "Not a physical backup device test",
+        "No production data or credentials recorded"
+      ]
+    },
+    "frontend_build": "PASS",
+    "compose_configuration": "PASS (config only; no env-file resolution or deployment)",
+    "python_ast": "PASS",
+    "git_diff_check": "PASS",
+    "final_failures": 0
+  },
+  "browser_checks": [
+    {
+      "check": "Admin login and role-scoped navigation",
+      "status": "PASS"
+    },
+    {
+      "check": "Audit list renders 25 server-authorized records",
+      "status": "PASS"
+    },
+    {
+      "check": "HTTPS Secure HttpOnly Cookies remain inaccessible to page JavaScript",
+      "status": "PASS"
+    },
+    {
+      "check": "Allowed reason is displayed as escaped text without HTML execution",
+      "status": "PASS"
+    },
+    {
+      "check": "Server pagination",
+      "status": "PASS"
+    },
+    {
+      "check": "Filter and empty state",
+      "status": "PASS"
+    },
+    {
+      "check": "Taiwan date inputs are sent as UTC and accepted by real MySQL query",
+      "status": "PASS"
+    },
+    {
+      "check": "Cookie-authenticated cleanup rejects missing CSRF and accepts authorized dry-run without deleting data",
+      "status": "PASS"
+    },
+    {
+      "check": "Real Audit INSERT failure returns 503 and clears all old rows",
+      "status": "PASS"
+    },
+    {
+      "check": "Logout clears protected Audit view before delayed response returns",
+      "status": "PASS"
+    },
+    {
+      "check": "Admin switch and late old response cannot overwrite current filtered results",
+      "status": "PASS"
+    },
+    {
+      "check": "Actual Chrome BFCache return revalidates and reloads Audit",
+      "status": "PASS"
+    },
+    {
+      "check": "Full BFCache leave-again timing",
+      "status": "NOT RUN",
+      "reason": "Covered by composable regression only, not complete real-browser timing"
+    },
+    {
+      "check": "Revoked Access and Refresh Sessions clear Audit and return to login",
+      "status": "PASS"
+    },
+    {
+      "check": "Customer cannot enter Admin Audit or query API-28",
+      "status": "PASS"
+    },
+    {
+      "check": "Seller cannot enter Admin Audit or query API-28",
+      "status": "PASS"
+    },
+    {
+      "check": "No Audit reason or JWT is persisted in localStorage/sessionStorage",
+      "status": "PASS"
+    }
+  ],
+  "requirements_matrix": [
+    {
+      "id": "P5-AUD-01",
+      "requirements": [
+        "AUD-01",
+        "AUD-02",
+        "SYS-FR-004",
+        "SYS-FR-015",
+        "SYS-FR-020",
+        "SYS-NFR-004",
+        "SYS-NFR-007"
+      ],
+      "feature": "Audited reads, retention and transactional cleanup",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_audit_retention_mysql.py",
+        "backend/tests/integration/test_audit_security_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_audit_query_contract_and_fail_closed_mysql",
+        "test_audit_cleanup_boundaries_and_inventory_mysql",
+        "test_audit_hold_and_admin_revocation_races_mysql",
+        "test_cleanup_legacy_prefix_parallel_batches_and_connection_failure_mysql",
+        "test_audit_security_mysql"
+      ],
+      "observed": [
+        "Exactly one ADMIN_AUDIT_READ per authorized query; response total before its new event; one-year sensitive, three-year high-risk and 90-day security retention.",
+        "Real database state checked after INSERT/flush/Commit/rollback/disconnection failures; protected results withheld with 503.",
+        "Held/untrusted legacy rows preserved; cleanup and required event atomic; concurrent hold/Admin revocation checked."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": []
+    },
+    {
+      "id": "P5-PRIV-01",
+      "requirements": [
+        "PRIV-01",
+        "PRIV-02",
+        "SYS-FR-010",
+        "SYS-FR-011",
+        "SYS-FR-012",
+        "SYS-FR-015",
+        "SYS-NFR-004",
+        "SYS-NFR-007"
+      ],
+      "feature": "Recipient lifecycle and cursor progress",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_recipient_cleanup_mysql.py",
+        "backend/tests/integration/test_order_queries_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_order_queries_mysql",
+        "test_recipient_cleanup_history_boundaries_cursor_and_cli_mysql",
+        "test_recipient_cleanup_atomic_failures_mysql[update]",
+        "test_recipient_cleanup_atomic_failures_mysql[insert]",
+        "test_recipient_cleanup_atomic_failures_mysql[flush]",
+        "test_recipient_cleanup_atomic_failures_mysql[commit]",
+        "test_recipient_cleanup_atomic_failures_mysql[rollback]",
+        "test_recipient_cleanup_atomic_failures_mysql[disconnect]",
+        "test_recipient_cleanup_concurrency_and_lock_failures_mysql",
+        "test_recipient_scan_cap_cleanup_cap_and_failed_resume_mysql"
+      ],
+      "observed": [
+        "Terminal Seller masking, expired read suppression without GET cleanup writes, exact 90-day boundary, holds, missing time and idempotent NULL cleanup checked.",
+        "History, order items, stock, DEDUCT/RETURN and cancellation records preserved; cleanup Audit and marker committed together.",
+        "1000 protected/unknown rows followed by 105 eligible rows, bounded pages, inserted out-of-scope row and failed/resumed last batch checked."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": []
+    },
+    {
+      "id": "P5-IMG-01",
+      "requirements": [
+        "IMG-01",
+        "IMG-02",
+        "SYS-FR-019",
+        "SYS-NFR-004",
+        "SYS-NFR-009"
+      ],
+      "feature": "Local image lifecycle and conditional cleanup",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_local_images_mysql.py",
+        "backend/tests/integration/test_image_cleanup_lifecycle_mysql.py",
+        "backend/tests/integration/test_images_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_image_exact_deadline_missing_object_and_unproven_intent_mysql",
+        "test_images_mysql",
+        "test_local_images_mysql"
+      ],
+      "observed": [
+        "Real Local upload, ready/reference/replace/unreference, 30-day deadline, rereference reset, off-shelf references, holds and environment/scope restrictions.",
+        "Reliable deletion intent; absent object without prior trusted intent is not false success; physical delete/DB failure retries and concurrent operations checked.",
+        "Existing GCS adapter compatibility covered by substitutes; no real cloud objects accessed."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": [
+        "Real GCS NOT RUN"
+      ]
+    },
+    {
+      "id": "P5-MAINT-01",
+      "requirements": [
+        "DR-01",
+        "SYS-FR-016",
+        "SYS-NFR-004",
+        "SYS-NFR-009"
+      ],
+      "feature": "Durable shared maintenance and worker fencing",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_backup_review_mysql.py",
+        "backend/tests/integration/test_maintenance_backup_mysql.py",
+        "backend/tests/integration/test_phase5_cross_batch_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_real_worker_processes_and_lost_admission_lease[False]",
+        "test_real_worker_processes_and_lost_admission_lease[True]",
+        "test_real_worker_processes_and_lost_admission_lease[crash]",
+        "test_maintenance_shared_leases_drain_restart_and_recovery_mysql",
+        "test_real_upload_two_transactions_are_drained_before_backup_mysql",
+        "test_persisted_image_intents_block_backup_after_restart_mysql[uploading]",
+        "test_persisted_image_intents_block_backup_after_restart_mysql[deleting]",
+        "test_phase5_maintenance_fences_business_and_all_cleanup_mysql"
+      ],
+      "observed": [
+        "Two independent Python workers and real InnoDB sessions; admitted writes drain before controller proceeds; image upload two-stage operation drains.",
+        "Lost/killed leases and crashed workers retain reconciliation barriers; remote/unconfirmed termination cannot reopen; required controller checks fail closed.",
+        "New cross-batch test denies Audit/image cleanup, checkout, cart, profile and recipient maintenance with no business state change; liveness remains available."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": []
+    },
+    {
+      "id": "P5-BACKUP-01",
+      "requirements": [
+        "DR-01",
+        "SYS-NFR-004",
+        "SYS-NFR-009"
+      ],
+      "feature": "Encrypted consistent MySQL/Local backup and bounded failure recovery",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_maintenance_backup_mysql.py",
+        "backend/tests/integration/test_backup_review_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_large_mysql_row_rejected_before_payload_select",
+        "test_test_adapters_rejected_outside_isolated_environment",
+        "test_encrypted_logical_backup_restore_privacy_sessions_and_core_mysql",
+        "test_backup_failure_retry_bound_and_no_false_success_mysql[wrong_source]",
+        "test_backup_failure_retry_bound_and_no_false_success_mysql[encryption]",
+        "test_backup_failure_retry_bound_and_no_false_success_mysql[report]",
+        "test_backup_failure_retry_bound_and_no_false_success_mysql[publish]",
+        "test_host_command_durable_safe_reports_and_real_device_refusal_mysql"
+      ],
+      "observed": [
+        "Real source MySQL/Docker and Local root identities verified. Wrong or unverifiable destination refused; no fallback.",
+        "DDL/typed rows, ledger, Audit and fixed image bytes captured at drained point. Encrypted artifact independently decrypted for isolated restore.",
+        "Failed publication/report/encryption leaves no false verified artifact; original trusted backup retained; attempts limited to three with failure records.",
+        "Existing-library wrong-key/tamper/truncation/manifest and 30-day retention/hold/recoverability tests passed in Unit suite."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": [
+        "Success-flow physical hardware identity probe is explicitly a test double; real different-device/NAS acceptance NOT RUN.",
+        "Failure records do not prove actual alert delivery; formal daily backup and monthly drill NOT RUN."
+      ]
+    },
+    {
+      "id": "P5-RESTORE-01",
+      "requirements": [
+        "DR-01",
+        "PRIV-01",
+        "PRIV-02",
+        "SYS-NFR-004",
+        "SYS-NFR-009"
+      ],
+      "feature": "Fresh isolated restore and safe release",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_maintenance_backup_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_encrypted_logical_backup_restore_privacy_sessions_and_core_mysql",
+        "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[terminal]",
+        "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[core]",
+        "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[hold]",
+        "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[image]",
+        "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[cleanup_audit]",
+        "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[root_changed]"
+      ],
+      "observed": [
+        "Fresh unique target schema and empty temporary Local root; Manifest, Schema and image identity validated before use.",
+        "Orders, totals, stock/ledger and image hashes validated; controlled future clock reapplies expiry and current holds/cleared policy.",
+        "Old Access/Refresh rejected, including token-version collision with revoked sid; normal gate only after privacy, image and core API verification.",
+        "Missing terminal evidence, changed holds/root, failed image/core/cleanup Audit keep restore blocked."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": [
+        "Not a production disaster recovery or measured RTO/RPO attainment result."
+      ]
+    },
+    {
+      "id": "P5-HOST-01",
+      "requirements": [
+        "DR-01",
+        "SYS-FR-016",
+        "SYS-NFR-009"
+      ],
+      "feature": "Host supervised operation and private readiness",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_host_jobs_readiness_mysql.py",
+        "backend/tests/integration/test_phase5_cross_batch_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_ready_real_mysql_states_and_no_business_writes",
+        "test_ready_rechecks_gate_after_slow_storage_probe",
+        "test_host_real_mysql_identity_and_compose_preflight",
+        "test_phase5_ready_real_dependency_failures_keep_liveness_mysql"
+      ],
+      "observed": [
+        "Real PowerShell entry invokes Python and recipient dry-run against isolated verified source with successful exit and no deletion.",
+        "Host identity bindings, explicit Admin origin, duplicate slots/shared lock, UNKNOWN/MISSED/BLOCKED and nonzero failure exits also passed Unit regressions, including independent process termination.",
+        "Health liveness independent of business writes; Ready probes schema/storage/gate, refuses missing schema and changed maintenance after slow probe; private 503 body. New real SQL column/engine faults, missing Local root and refused TCP connection keep liveness available without business writes."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": [
+        "Formal Task Scheduler and unattended Admin cleanup NOT RUN; manual short-lived Session and CSRF still required."
+      ]
+    },
+    {
+      "id": "P5-MIG-01",
+      "requirements": [
+        "MIG-01",
+        "MIG-02",
+        "SYS-NFR-004",
+        "SYS-NFR-009"
+      ],
+      "feature": "006-009 fresh installation, incremental safety and rerun",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration/test_phase5_cross_batch_mysql.py",
+        "backend/tests/integration/test_local_images_mysql.py",
+        "backend/tests/integration/test_checkout_core_mysql.py",
+        "backend/tests/integration/test_cancellation_mysql.py",
+        "backend/tests/integration/test_backup_review_mysql.py"
+      ],
+      "executed_mysql_test_cases": [
+        "test_migration_missing_gate_cannot_be_reinitialized",
+        "test_migration_interruption_rerun_and_init_schema_match",
+        "test_cancellation_migration_mysql",
+        "test_cancellation_migration_rejects_incompatible_schema_mysql[generated_reason]",
+        "test_cancellation_migration_rejects_incompatible_schema_mysql[closure_default]",
+        "test_cancellation_migration_rejects_incompatible_schema_mysql[pending_expression]",
+        "test_cancellation_migration_rejects_incompatible_schema_mysql[pending_unique]",
+        "test_cancellation_migration_rejects_incompatible_schema_mysql[closure_fk]",
+        "test_checkout_migration_mysql",
+        "test_checkout_migration_rejects_weakened_constraints_mysql[prefix-UNEXPECTED_CHECKOUT_INDEX]",
+        "test_checkout_migration_rejects_weakened_constraints_mysql[identity-UNEXPECTED_STOCK_PRIMARY_KEY]",
+        "test_checkout_migration_rejects_weakened_constraints_mysql[check-UNEXPECTED_STOCK_CHECKS]",
+        "test_local_images_mysql",
+        "test_maintenance_migration_rerun_preserves_closed_state_mysql",
+        "test_phase5_fresh_init_and_all_migration_reruns_preserve_legacy_mysql"
+      ],
+      "observed": [
+        "New full init CREATE-only schema accepts two consecutive 006-009 runs; column types/NULL/default/generated expressions, index shapes, FKs and InnoDB verified unchanged.",
+        "Legacy order total retained, unknown seller/terminal/name left NULL, no fabricated stock movements; recovery_required not reopened.",
+        "Existing upgrade tests verify unknown GCS sources/duplicate identities/pending conflicts, interrupted DDL, missing version markers and safe continuation.",
+        "No DROP DATABASE, USE or seed statements executed; 006-009 files unchanged."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": []
+    },
+    {
+      "id": "P5-REG-01",
+      "requirements": [
+        "SYS-FR-004",
+        "SYS-FR-010",
+        "SYS-FR-011",
+        "SYS-FR-012",
+        "SYS-NFR-004"
+      ],
+      "feature": "Phase 1-4 complete applicable regression",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/integration"
+      ],
+      "executed_mysql_test_cases": [
+        "test_account_lifecycle_mysql",
+        "test_cancellation_lifecycle_mysql",
+        "test_cart_phase2_mysql",
+        "test_checkout_core_mysql",
+        "test_checkout_mysql",
+        "test_order_lifecycle_predecessor_migration_mysql",
+        "test_order_queries_mysql",
+        "test_products_phase2_mysql"
+      ],
+      "observed": [
+        "Authentication/role/session revocation, audited member access, products/images/cart and self-purchase restrictions retained.",
+        "Checkout/API-31 idempotency, DEDUCT, ordinary/special cancellation RETURN, fulfillment and historical privacy regressions inspect real persisted state.",
+        "Race and fault cases include independent sessions, deadlock/timeout and atomic Rollback."
+      ],
+      "evidence": "results.mysql_integration (final complete run)",
+      "limits": []
+    },
+    {
+      "id": "P5-UI-01",
+      "requirements": [
+        "AUD-01",
+        "AUD-02",
+        "SYS-FR-020",
+        "SYS-NFR-007"
+      ],
+      "feature": "Admin Audit Chrome HTTPS and frontend isolation",
+      "status": "PASS",
+      "test_files": [
+        "backend/tests/browser/test_admin_audit_https.py",
+        "frontend/tests/auditLogs.test.js"
+      ],
+      "evidence": "results.chrome_https and browser_checks; frontend TAP digest",
+      "observed": [
+        "One real HTTPS scenario; named checks are nested evidence, not independent test counts.",
+        "Pagination/filter/UTC, real Audit INSERT failure and UI clearing, logout/Admin switch/late response, revocation, Customer/Seller denial, Cookie/CSRF and persistence restrictions.",
+        "Transient identity failure recovery and leave-again lifetime guards passed frontend tests; not promoted to real-browser proof."
+      ],
+      "limits": [
+        "Full BFCache recovery-then-leave-again and transient-auth-failure sequence NOT RUN in real browser."
+      ]
+    }
+  ],
+  "backup_restore_evidence": {
+    "mysql_cases": [
+      "test_real_worker_processes_and_lost_admission_lease[False]",
+      "test_real_worker_processes_and_lost_admission_lease[True]",
+      "test_real_worker_processes_and_lost_admission_lease[crash]",
+      "test_maintenance_shared_leases_drain_restart_and_recovery_mysql",
+      "test_maintenance_migration_rerun_preserves_closed_state_mysql",
+      "test_encrypted_logical_backup_restore_privacy_sessions_and_core_mysql",
+      "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[terminal]",
+      "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[core]",
+      "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[hold]",
+      "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[image]",
+      "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[cleanup_audit]",
+      "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[root_changed]",
+      "test_real_upload_two_transactions_are_drained_before_backup_mysql",
+      "test_persisted_image_intents_block_backup_after_restart_mysql[uploading]",
+      "test_persisted_image_intents_block_backup_after_restart_mysql[deleting]",
+      "test_backup_failure_retry_bound_and_no_false_success_mysql[wrong_source]",
+      "test_backup_failure_retry_bound_and_no_false_success_mysql[encryption]",
+      "test_backup_failure_retry_bound_and_no_false_success_mysql[report]",
+      "test_backup_failure_retry_bound_and_no_false_success_mysql[publish]",
+      "test_phase5_maintenance_fences_business_and_all_cleanup_mysql"
+    ],
+    "authentication": "Established cryptography library operations only; no custom cryptography.",
+    "hardware_limit": "Successful destination identity probe is explicitly test-only; real verifier refuses unapproved destination and production mode rejects test adapters.",
+    "retention": "30-day plan/holds/unknown artifacts/last-usable conflict and file identity recheck verified in Unit tests.",
+    "rto_rpo": "Calculation capability tested with explicitly approved fixture calendar; no actual attainment drill or invented Taiwan calendar."
+  },
+  "skipped": [
+    {
+      "test": "test_old_hs256_tokens_with_hex_string_key",
+      "reason": "需提供由 python-jose 3.5.0 產生的隔離測試 Token；不讀正式金鑰"
+    },
+    {
+      "test": "test_no_replace_fallback_on_unsupported_mount[22]",
+      "reason": "Linux descriptor fallback"
+    },
+    {
+      "test": "test_no_replace_fallback_on_unsupported_mount[38]",
+      "reason": "Linux descriptor fallback"
+    },
+    {
+      "test": "test_no_replace_fallback_on_unsupported_mount[95]",
+      "reason": "Linux descriptor fallback"
+    },
+    {
+      "test": "test_failed_fallback_does_not_publish_or_leave_temp",
+      "reason": "Linux descriptor fallback"
+    }
+  ],
+  "not_run": [
+    "Real different physical backup device or approved NAS",
+    "Real GCS",
+    "Formal Windows Task Scheduler installation and daily execution evidence",
+    "Formal unattended cleanup",
+    "Actual alert notification delivery",
+    "Formal recurring monthly isolated restore drill",
+    "Actual candidate RTO/RPO attainment measurement",
+    "Production deployment",
+    "Android Chrome",
+    "iPhone Safari",
+    "Full BFCache recovery-then-leave-again timing and transient-auth-failure real-browser sequence",
+    "Current Phase 5 full application/Nginx container deployment and rebuild (Compose validation and isolated MySQL restart are separate evidence)"
+  ],
+  "defects_and_fixes": {
+    "new_confirmed_product_defects": [],
+    "business_code_changes_this_acceptance": [],
+    "acceptance_test_adjustments": [
+      "New test initially inherited controller-only context; corrected to independent worker context.",
+      "Migration 006 commits explicitly; new test uses engine.connect instead of outer engine.begin.",
+      "New readiness fixture explicitly enables test Local storage."
+    ],
+    "final_state": "All final applicable tests pass. Initial fixture failures were resolved and not reclassified as SKIPPED.",
+    "prior_review_fixes": "Retained unchanged; see phase5-batch4-host-health-audit.json, including five fixed Medium findings."
+  },
+  "operator_confirmations": [
+    "Task account/privileges",
+    "Daily/monthly times and approved slots",
+    "Physical backup destination identity",
+    "Encryption key provisioning",
+    "Retry interval",
+    "Notification channel",
+    "Sleep/shutdown/restart behavior",
+    "Unattended Admin cleanup authorization remains unavailable; supervised mode only",
+    "Explicit approved Admin HTTPS origin for supervised cleanup; no unattended credential mechanism added",
+    "Limited-scope acceptance and Commit/PR approval",
+    "Approved Taiwan working-day calendar/source version and real recovery evidence"
+  ],
+  "safety": {
+    "no_formal_tasks_installed": true,
+    "no_formal_automatic_deletion_enabled": true,
+    "no_long_lived_admin_credentials_added": true,
+    "no_daily_or_production_database_access": true,
+    "no_gcs_operations": true,
+    "specifications_and_006_to_009_unchanged": true,
+    "no_secrets_or_raw_personal_data_in_record": true,
+    "no_commit_push_merge": true
+  },
+  "commands": [
+    "backend/venv/Scripts/python.exe -B -m pytest tests/unit -q --junitxml=<private-report>",
+    "backend/venv/Scripts/python.exe -B -m pytest tests/integration -q --junitxml=<private-report> (explicit isolated MySQL URL/datadir)",
+    "COFFEEHUB_RUN_BROWSER=true; python -B -m pytest tests/browser/test_admin_audit_https.py -q (isolated HTTPS)",
+    "node --test --test-reporter=tap tests/*.test.js",
+    "npm.cmd run build",
+    "docker compose --env-file <empty-test-env> -f docker-compose.yml config --no-env-resolution --quiet",
+    "Existing isolated MySQL container restart; verify unique test-schema values after reconnect",
+    "git diff --check"
+  ],
+  "evidence_policy": "Permanent safe case-level observations, report digests and source hashes are kept here. Raw TEMP logs/certificates/credentials are not permanent evidence and are not copied to Git.",
+  "protected_sha256": {
+    "docs/SA/CoffeeHub-System-SRS-v0.2-修訂正式版.md": "59d24cc77758506fbb8f47b63f274acef7362c73f898fc5f78be98dfc733defd",
+    "docs/SA/CoffeeHub-Functional-Design.md": "2336ab01168d8e0b8aacdd7192207a8a69bfa7d79458377225d08f4e943da492",
+    "docs/SA/CoffeeHub-API-Specification.md": "dd1b7db4dabe71d0dc450c0de8397373ba65412c5f64999ab2d2eaa4dbabb146",
+    "database/migrations/006_image_storage.py": "f20e068147d7e94f255d60663d256c4c6a3dfd2feffafc3b091c90cad9854ddd",
+    "database/migrations/007_checkout_core.py": "6b8075062a2ddab14d22a1143772b78671d207d70510517115371b319164e415",
+    "database/migrations/008_order_cancellation.py": "41f238a4589e7a7974700bbe9539701be43f5753311efa41c40b3d2e4443cc5b",
+    "database/migrations/009_maintenance_control.py": "40ed225834bb013e38312ac5a3527e0fc69ba216754a82d0a9dcad47ef6c8b51"
+  },
+  "source_manifest": {
+    "backend/app/api/audit_logs.py": "8fcd4bda5eaab4fbc94e9c4dd65a1eca6f52d4a49454ffeb55adbb5a5bf30845",
+    "backend/app/core/backup_storage.py": "c4b97465a0fe466b0566fefd6a0d7914594812c1cfccd2d1b1fc6a9f8966c18b",
+    "backend/app/core/maintenance_middleware.py": "183e41a44b859379dc0f2aae84866a359e732965d6a3141f9212141d2f9aac34",
+    "backend/app/main.py": "dd75d509bc84b62690ec3bbd31f064417815319404b450d2b92ca0cc5dc187e1",
+    "backend/app/models/__init__.py": "bb76488ffe794406fe0364aada05769ada24a0770d92ae6761a3748c40eb145d",
+    "backend/app/models/maintenance_control.py": "abecd3448396f0eb6cacb69edb05a60b01c17d847589a7c6bcf3afa444725854",
+    "backend/app/schemas/audit_logs.py": "68533958d6680b5a5e7d6c36ffaafabe152f317326d59bd7d9fb936a8274b6c1",
+    "backend/app/services/audit_log_service.py": "8762449e514bdb1fdcce1f82c109ac7b46b6dfb9c3d8731503f12ed17fffbcd9",
+    "backend/app/services/audit_retention.py": "4685fb730d48c947073db6c95700790958d28cf4a05676be0d3bce3b5c1418c6",
+    "backend/app/services/backup_retention.py": "15fe8bf37f2d95a4201e5250fd8c0aa0d1ddfa8a14215cfea99a5414a7c3fd1b",
+    "backend/app/services/backup_service.py": "79fdaba9b61ae9af144292db5940e163d6386e276eff55e4dd44979b5d9f2dd1",
+    "backend/app/services/image_service.py": "0b06d37662f035ebdf9493e0d7b5bfb742b2fbf2a327d7168c8eacb9993bb232",
+    "backend/app/services/maintenance_service.py": "5d5eb5eeabcc6da2c38a2c683ebc285847c1d43975ffaf1486c3c3af2ec1ca4c",
+    "backend/app/services/order_query_service.py": "c24c48244e617585b005eb320538ed8f584749338b23b7a5839a88859fdad329",
+    "backend/app/services/order_service.py": "20af01c97ae0ebd1f37df42260599b3cd04156e349bca9f578c4c78932e0dca0",
+    "backend/app/services/readiness_service.py": "8ca9a108a47f34fbb0f14c2300755122235c957297930803f7ddae0887ce021e",
+    "backend/app/services/recipient_cleanup_service.py": "9b513fd22d0c9dc66af39d15004530dcda8c65d866f1f7463c3f4289c10c6cc5",
+    "backend/app/services/recipient_lifecycle.py": "ca566c2f96c39a6e06723b1a52e530b9c9ee5f7e709a34ed99aa58a34d0b5000",
+    "backend/app/services/recovery_measurement.py": "f047989a9c9531f103bb50f44650ff1c844b9b8176b4c12fb8cef511eafd31c7",
+    "backend/scripts/audit_retention_inventory.py": "596d26af0d0e2c58b03643812a021cc127865339a7966d20e9f6192fce6c2eaf",
+    "backend/scripts/backup_restore.py": "e73755ca5cbb94b68f48464ef9153a527b294754314985be59d4fddfc71efffa",
+    "backend/scripts/cleanup_recipients.py": "138d3461dd3270bbe8b1e0a2068c9bc6c6b266bbb068ff90e1b21e0866af6093",
+    "backend/scripts/host_job.ps1": "5450da5f8e15141111f4745f81f2b078aa285af3f74c680010832359bc5950ef",
+    "backend/scripts/host_jobs.py": "2b6311767345981bc3fabab3b4f0c5af1bdd28085b937e37491cde1c1031e07b",
+    "backend/tests/browser/test_admin_audit_https.py": "1a34881e766f75b3f1742d2e2de901088b11af9f0e408a04acc33504104eb6ea",
+    "backend/tests/integration/test_audit_retention_mysql.py": "823c03f2876cd0a5bbfa5213038898bf9e7681212475e6bc31aedac692b14795",
+    "backend/tests/integration/test_audit_security_mysql.py": "6bc983fdfb4cadd52e3d3babaa8aaba29dd00aaef6214be00e90e53ad2da5565",
+    "backend/tests/integration/test_backup_review_mysql.py": "2ef79324a2bdf2ef7b50cac68e9da65c732bcf7ebd711791fd1679d5f65f3a44",
+    "backend/tests/integration/test_host_jobs_readiness_mysql.py": "028397f583b0377f2773eccd9866f331dfacfc3f2f5a370a55454e69cb9c8e9f",
+    "backend/tests/integration/test_image_cleanup_lifecycle_mysql.py": "4d25f3add9c0acabc4fce3e521deb7da0685a30e8e7b81855f2a9c0a9a19ad03",
+    "backend/tests/integration/test_maintenance_backup_mysql.py": "b2a74cd54b25efec97e3e56cd5eaddf07702b98b060f772ca59ba8eebfa6ee66",
+    "backend/tests/integration/test_phase5_cross_batch_mysql.py": "f5ac890aa296219ea49eccdd5531075269c414a17b9190c4da7b477aa3f9a3b7",
+    "backend/tests/integration/test_recipient_cleanup_mysql.py": "ab1cff4274ffa159ac3f49d31516c9a3b36fd0d73bafeb09be677b427fd1166f",
+    "backend/tests/unit/test_account_permissions.py": "2ebe5d264e9d4780a1834ae47cbc1d62ce02f8bf678049abd8dd31ae7b95b448",
+    "backend/tests/unit/test_audit_retention.py": "6a55f2277b98c0716e180c5116daf92e87a51cfbe78bd0bb6264db5058dec535",
+    "backend/tests/unit/test_backup_recovery.py": "482d7ad8018fd643b6ab939d2d939d111e2c8e4921e31d0731c948a496c1adac",
+    "backend/tests/unit/test_host_jobs_readiness.py": "c0cfecf510ad989d48f19463412c4e906725abcbd87c165c887b0e126de88f80",
+    "backend/tests/unit/test_recipient_cleanup.py": "318eda6c158bbdad750866de716eba385dfd584221652afda9a31ca11415ac69",
+    "database/init.sql": "4e2e1674f2a712a231b77677ee5abcf2572f9fc5208443abcc06a0b411e889c6",
+    "database/migrations/009_maintenance_control.py": "40ed225834bb013e38312ac5a3527e0fc69ba216754a82d0a9dcad47ef6c8b51",
+    "docs/acceptance/phase5-batch4-host-health-audit.json": "26ffeb8531c3e4749752557a2beb39db06e4ab1f114e2d8b060c911fc2a46ec3",
+    "docs/operations/host-jobs.md": "5767faf6d0cf91bcf45ad9fddcce87822d1cd8658cb07413ce5efca7908d445a",
+    "frontend/src/composables/useAuditLogs.js": "d82dbded181fece9dfed64f70cc873096fac1ab884fa8614b6dd3bf8f703995a",
+    "frontend/src/views/AuditLogs.vue": "e4d7dab990ad8279b588c2ae86b9d58fa21e7c00510b1d2cce3f6394ce3413d1",
+    "frontend/tests/auditLogs.test.js": "41d5e61814cf66f4aafe3ab32ed2ec391da02e1dcc41f2dd60557e984f69c308"
+  },
+  "mysql_case_results": [
+    {
+      "case": "test_account_lifecycle_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_audit_query_contract_and_fail_closed_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_audit_cleanup_boundaries_and_inventory_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_audit_hold_and_admin_revocation_races_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cleanup_legacy_prefix_parallel_batches_and_connection_failure_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_audit_security_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_real_worker_processes_and_lost_admission_lease[False]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_real_worker_processes_and_lost_admission_lease[True]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_real_worker_processes_and_lost_admission_lease[crash]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_migration_missing_gate_cannot_be_reinitialized",
+      "status": "PASS"
+    },
+    {
+      "case": "test_large_mysql_row_rejected_before_payload_select",
+      "status": "PASS"
+    },
+    {
+      "case": "test_test_adapters_rejected_outside_isolated_environment",
+      "status": "PASS"
+    },
+    {
+      "case": "test_migration_interruption_rerun_and_init_schema_match",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cancellation_migration_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cancellation_migration_rejects_incompatible_schema_mysql[generated_reason]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cancellation_migration_rejects_incompatible_schema_mysql[closure_default]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cancellation_migration_rejects_incompatible_schema_mysql[pending_expression]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cancellation_migration_rejects_incompatible_schema_mysql[pending_unique]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cancellation_migration_rejects_incompatible_schema_mysql[closure_fk]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cancellation_lifecycle_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_cart_phase2_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_checkout_migration_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_checkout_migration_rejects_weakened_constraints_mysql[prefix-UNEXPECTED_CHECKOUT_INDEX]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_checkout_migration_rejects_weakened_constraints_mysql[identity-UNEXPECTED_STOCK_PRIMARY_KEY]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_checkout_migration_rejects_weakened_constraints_mysql[check-UNEXPECTED_STOCK_CHECKS]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_checkout_core_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_checkout_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_ready_real_mysql_states_and_no_business_writes",
+      "status": "PASS"
+    },
+    {
+      "case": "test_ready_rechecks_gate_after_slow_storage_probe",
+      "status": "PASS"
+    },
+    {
+      "case": "test_host_real_mysql_identity_and_compose_preflight",
+      "status": "PASS"
+    },
+    {
+      "case": "test_image_exact_deadline_missing_object_and_unproven_intent_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_images_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_local_images_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_maintenance_shared_leases_drain_restart_and_recovery_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_maintenance_migration_rerun_preserves_closed_state_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_encrypted_logical_backup_restore_privacy_sessions_and_core_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[terminal]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[core]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[hold]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[image]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[cleanup_audit]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_restore_unknown_terminal_and_failed_core_stay_blocked_mysql[root_changed]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_real_upload_two_transactions_are_drained_before_backup_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_persisted_image_intents_block_backup_after_restart_mysql[uploading]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_persisted_image_intents_block_backup_after_restart_mysql[deleting]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_backup_failure_retry_bound_and_no_false_success_mysql[wrong_source]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_backup_failure_retry_bound_and_no_false_success_mysql[encryption]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_backup_failure_retry_bound_and_no_false_success_mysql[report]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_backup_failure_retry_bound_and_no_false_success_mysql[publish]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_host_command_durable_safe_reports_and_real_device_refusal_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_order_lifecycle_predecessor_migration_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_order_queries_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_phase5_maintenance_fences_business_and_all_cleanup_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_phase5_fresh_init_and_all_migration_reruns_preserve_legacy_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_phase5_ready_real_dependency_failures_keep_liveness_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_products_phase2_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_history_boundaries_cursor_and_cli_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_atomic_failures_mysql[update]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_atomic_failures_mysql[insert]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_atomic_failures_mysql[flush]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_atomic_failures_mysql[commit]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_atomic_failures_mysql[rollback]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_atomic_failures_mysql[disconnect]",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_cleanup_concurrency_and_lock_failures_mysql",
+      "status": "PASS"
+    },
+    {
+      "case": "test_recipient_scan_cap_cleanup_cap_and_failed_resume_mysql",
+      "status": "PASS"
+    }
+  ]
+}

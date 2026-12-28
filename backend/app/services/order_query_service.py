@@ -1,5 +1,5 @@
 """Authorized read DTOs; never serialize live member/product relationships."""
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -13,6 +13,7 @@ from app.models.order_cancellation import OrderCancellation
 from app.schemas.orders import (CheckoutSummary, CheckoutLine, OrderDetail,
     LegacySalesView, RecipientView, CancellationRead)
 from app.services.audit_log_service import record_required_action
+from app.services.recipient_lifecycle import recipient_state
 
 
 def now():
@@ -93,15 +94,10 @@ def legacy_sales(order, items, actor):
 
 
 def recipient_view(order, sales):
-    if order.recipient_cleared_at is not None:
-        return 'cleared', False, None
-    if (order.status in ('已取消', '已完成') and order.terminal_at is not None
-            and now() >= order.terminal_at + timedelta(days=90)
-            and not (order.recipient_hold and order.recipient_hold_ref)):
-        return 'expired', False, None
+    state = recipient_state(order, now())
+    if state != 'provided':
+        return state, False, None
     values = (order.recipient_name, order.recipient_phone, order.recipient_address)
-    if any(v is None for v in values):
-        return 'missing', False, None
     masked = sales and order.status in ('已取消', '已完成')
     return 'provided', bool(masked), RecipientView(name=values[0],
         phone='***' if masked else values[1], address='***' if masked else values[2])

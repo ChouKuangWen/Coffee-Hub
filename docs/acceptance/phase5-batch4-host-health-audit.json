@@ -1,0 +1,379 @@
+{
+  "phase": "Phase 5 Batch 4 Code Review PASS; not Phase 5 overall integration acceptance",
+  "date": "2026-12-24",
+  "timezone": "Asia/Taipei",
+  "base_commit": "f6736a839855c21dd14fb6d3b09c455920661adf",
+  "branch": "feature/coffeehub-implementation-phase5",
+  "working_tree": "Uncommitted Batch 1-4 changes preserved; staging empty; HEAD remains base_commit; no commit, push or merge",
+  "environment": {
+    "os": "Windows",
+    "python": "3.12.2",
+    "node": "22.15.0",
+    "vite": "7.3.8",
+    "docker": "28.3.2",
+    "mysql": "8.0.46",
+    "chrome": "Chrome/159.0.8154.108",
+    "https": "Uvicorn test-only certificate and pinned Chrome SPKI, Secure HttpOnly Cookies and CSRF retained. Nginx deployment not tested in this batch.",
+    "isolation": "Dedicated existing Compose MySQL test container, fresh unique schemas, separate temporary image/report roots and Chrome Profile, fictional accounts. Browser frontend explicitly built with same-origin API; external DNS blocked."
+  },
+  "results": {
+    "backend_unit": {
+      "pass": 493,
+      "fail": 0,
+      "skipped": 5,
+      "report_sha256": "303285e9d2dd5910cc6fe9d229618c90471d3d84c4f4d31e6758af35583423b4"
+    },
+    "mysql_integration": {
+      "pass": 62,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "38e748601231fe05399678c819d1d499cf92cefe3fea6fd2552d801c980cfaf1"
+    },
+    "frontend": {
+      "pass": 206,
+      "fail": 0,
+      "skipped": 0
+    },
+    "chrome_https_scenarios": {
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "9cad0a5266f02b381dd80dd61a3015fb4e6de3ec308f831361fc78937afe923d"
+    },
+    "chrome_named_checks": {
+      "pass": 16,
+      "fail": 0,
+      "not_run": 1
+    },
+    "frontend_build": "PASS",
+    "python_ast": "PASS",
+    "git_diff_check": "PASS",
+    "final_failures": 0
+  },
+  "browser_checks": [
+    {
+      "check": "Admin login and role-scoped navigation",
+      "status": "PASS"
+    },
+    {
+      "check": "Audit list renders 25 server-authorized records",
+      "status": "PASS"
+    },
+    {
+      "check": "HTTPS Secure HttpOnly Cookies remain inaccessible to page JavaScript",
+      "status": "PASS"
+    },
+    {
+      "check": "Allowed reason is displayed as escaped text without HTML execution",
+      "status": "PASS"
+    },
+    {
+      "check": "Server pagination",
+      "status": "PASS"
+    },
+    {
+      "check": "Filter and empty state",
+      "status": "PASS"
+    },
+    {
+      "check": "Taiwan date inputs are sent as UTC and accepted by real MySQL query",
+      "status": "PASS"
+    },
+    {
+      "check": "Cookie-authenticated cleanup rejects missing CSRF and accepts authorized dry-run without deleting data",
+      "status": "PASS"
+    },
+    {
+      "check": "Real Audit INSERT failure returns 503 and clears all old rows",
+      "status": "PASS"
+    },
+    {
+      "check": "Logout clears protected Audit view before delayed response returns",
+      "status": "PASS"
+    },
+    {
+      "check": "Admin switch and late old response cannot overwrite current filtered results",
+      "status": "PASS"
+    },
+    {
+      "check": "Actual Chrome BFCache return revalidates and reloads Audit",
+      "status": "PASS"
+    },
+    {
+      "check": "Full BFCache leave-again timing",
+      "status": "NOT RUN",
+      "reason": "Covered by composable regression only, not complete real-browser timing"
+    },
+    {
+      "check": "Revoked Access and Refresh Sessions clear Audit and return to login",
+      "status": "PASS"
+    },
+    {
+      "check": "Customer cannot enter Admin Audit or query API-28",
+      "status": "PASS"
+    },
+    {
+      "check": "Seller cannot enter Admin Audit or query API-28",
+      "status": "PASS"
+    },
+    {
+      "check": "No Audit reason or JWT is persisted in localStorage/sessionStorage",
+      "status": "PASS"
+    }
+  ],
+  "skipped": [
+    {
+      "test": "test_old_hs256_tokens_with_hex_string_key",
+      "reason": "需提供由 python-jose 3.5.0 產生的隔離測試 Token；不讀正式金鑰"
+    },
+    {
+      "test": "test_no_replace_fallback_on_unsupported_mount[22]",
+      "reason": "Linux descriptor fallback"
+    },
+    {
+      "test": "test_no_replace_fallback_on_unsupported_mount[38]",
+      "reason": "Linux descriptor fallback"
+    },
+    {
+      "test": "test_no_replace_fallback_on_unsupported_mount[95]",
+      "reason": "Linux descriptor fallback"
+    },
+    {
+      "test": "test_failed_fallback_does_not_publish_or_leave_temp",
+      "reason": "Linux descriptor fallback"
+    }
+  ],
+  "validated": [
+    "Real Admin login/list/pagination/filters and Taiwan-to-UTC query against isolated MySQL.",
+    "Real Audit INSERT failure returns API-28 503 and clears old UI results.",
+    "Actual response delay across logout/Admin switch cannot overwrite the new Admin filtered view.",
+    "Actual Chrome BFCache return observed; full leave-again timing remains NOT RUN.",
+    "Customer/Seller router and API-28 rejection; revoked Access/Refresh rejected.",
+    "Secure HttpOnly Cookies, missing-CSRF rejection and authorized cleanup preview without deletion.",
+    "Real Windows PowerShell Host command successfully runs approved recipient preview against isolated MySQL with exit code 0.",
+    "Host shared lock, duplicate slot, MISSED/BLOCKED/UNKNOWN handling, safe reports and existing bounded backup retry regressions.",
+    "Unattended Audit/image jobs blocked before credentials without explicit supervised-use confirmation; no API authorization granted by the flag.",
+    "Health liveness is minimal; readiness probes MySQL/schema/current storage and maintenance/restore state with the specified private 503 body.",
+    "Phase 1-4 and Batch 1-3 Unit/MySQL regression includes Session, cart, DEDUCT/RETURN, privacy cleanup, maintenance, encrypted backup and safe restore.",
+    "Ready rejects a missing core table and rechecks maintenance state after slow storage probing.",
+    "Host wrong-target binding, approval-required classification and real cross-process crash-lock regressions.",
+    "Audit page can recover after transient BFCache identity failure without exposing previous identity data."
+  ],
+  "necessary_fixes": [
+    "Correct browser fixture to use the approved SPECIAL_CANCEL reason field and inspect a matching rendered row. Interrupted browser failure was not relabelled PASS.",
+    "Use explicit same-origin temporary frontend build and loopback-only browser network instead of a deployment API URL.",
+    "Require --manual-admin-session / -ManualAdminSession for supervised Audit/image cleanup; no unattended login, long-lived Admin token or CSRF bypass added."
+  ],
+  "host_activation": {
+    "formal_windows_tasks_installed": false,
+    "automatic_deletion_enabled": false,
+    "notification_delivery": "NOT RUN",
+    "unattended_admin_cleanup": "NOT RUN; supervised short-lived existing Admin Session/CSRF only"
+  },
+  "not_run": [
+    "Full real-browser BFCache leave-again timing",
+    "Different physical backup device or approved NAS",
+    "Real GCS",
+    "Formal Windows task installation and approved daily/monthly activation",
+    "Formal automatic cleanup",
+    "Actual alert notification delivery",
+    "Production deployment",
+    "Android Chrome",
+    "iPhone Safari",
+    "Actual candidate RTO/RPO attainment drill"
+  ],
+  "pending_operator_confirmation": [
+    "Task account/privileges",
+    "Daily/monthly times and approved slots",
+    "Physical backup destination identity",
+    "Encryption key provisioning",
+    "Retry interval",
+    "Notification channel",
+    "Sleep/shutdown/restart behavior",
+    "Unattended Admin cleanup authorization remains unavailable; supervised mode only",
+    "Explicit approved Admin HTTPS origin for supervised cleanup; no unattended credential mechanism added"
+  ],
+  "migration": "No new Migration. 006-008 unchanged against HEAD; uncommitted 009 hash unchanged against completed Batch 3 Review.",
+  "protected_sha256": {
+    "docs/SA/CoffeeHub-System-SRS-v0.2-修訂正式版.md": "59d24cc77758506fbb8f47b63f274acef7362c73f898fc5f78be98dfc733defd",
+    "docs/SA/CoffeeHub-Functional-Design.md": "2336ab01168d8e0b8aacdd7192207a8a69bfa7d79458377225d08f4e943da492",
+    "docs/SA/CoffeeHub-API-Specification.md": "dd1b7db4dabe71d0dc450c0de8397373ba65412c5f64999ab2d2eaa4dbabb146",
+    "database/migrations/006_image_storage.py": "f20e068147d7e94f255d60663d256c4c6a3dfd2feffafc3b091c90cad9854ddd",
+    "database/migrations/007_checkout_core.py": "6b8075062a2ddab14d22a1143772b78671d207d70510517115371b319164e415",
+    "database/migrations/008_order_cancellation.py": "41f238a4589e7a7974700bbe9539701be43f5753311efa41c40b3d2e4443cc5b",
+    "database/migrations/009_maintenance_control.py": "40ed225834bb013e38312ac5a3527e0fc69ba216754a82d0a9dcad47ef6c8b51"
+  },
+  "source_manifest_sha256": "d4bf5261a271644d52100604a8f5aa8a85f6ada534e786bf189768539c0cdd3f",
+  "source_manifest": {
+    "backend/app/core/backup_storage.py": "c4b97465a0fe466b0566fefd6a0d7914594812c1cfccd2d1b1fc6a9f8966c18b",
+    "backend/app/core/maintenance_middleware.py": "183e41a44b859379dc0f2aae84866a359e732965d6a3141f9212141d2f9aac34",
+    "backend/app/models/maintenance_control.py": "abecd3448396f0eb6cacb69edb05a60b01c17d847589a7c6bcf3afa444725854",
+    "backend/app/schemas/audit_logs.py": "68533958d6680b5a5e7d6c36ffaafabe152f317326d59bd7d9fb936a8274b6c1",
+    "backend/app/services/audit_retention.py": "4685fb730d48c947073db6c95700790958d28cf4a05676be0d3bce3b5c1418c6",
+    "backend/app/services/backup_retention.py": "15fe8bf37f2d95a4201e5250fd8c0aa0d1ddfa8a14215cfea99a5414a7c3fd1b",
+    "backend/app/services/backup_service.py": "79fdaba9b61ae9af144292db5940e163d6386e276eff55e4dd44979b5d9f2dd1",
+    "backend/app/services/maintenance_service.py": "5d5eb5eeabcc6da2c38a2c683ebc285847c1d43975ffaf1486c3c3af2ec1ca4c",
+    "backend/app/services/readiness_service.py": "8ca9a108a47f34fbb0f14c2300755122235c957297930803f7ddae0887ce021e",
+    "backend/app/services/recipient_cleanup_service.py": "9b513fd22d0c9dc66af39d15004530dcda8c65d866f1f7463c3f4289c10c6cc5",
+    "backend/app/services/recipient_lifecycle.py": "ca566c2f96c39a6e06723b1a52e530b9c9ee5f7e709a34ed99aa58a34d0b5000",
+    "backend/app/services/recovery_measurement.py": "f047989a9c9531f103bb50f44650ff1c844b9b8176b4c12fb8cef511eafd31c7",
+    "backend/scripts/audit_retention_inventory.py": "596d26af0d0e2c58b03643812a021cc127865339a7966d20e9f6192fce6c2eaf",
+    "backend/scripts/backup_restore.py": "e73755ca5cbb94b68f48464ef9153a527b294754314985be59d4fddfc71efffa",
+    "backend/scripts/cleanup_recipients.py": "138d3461dd3270bbe8b1e0a2068c9bc6c6b266bbb068ff90e1b21e0866af6093",
+    "backend/scripts/host_job.ps1": "5450da5f8e15141111f4745f81f2b078aa285af3f74c680010832359bc5950ef",
+    "backend/scripts/host_jobs.py": "2b6311767345981bc3fabab3b4f0c5af1bdd28085b937e37491cde1c1031e07b",
+    "backend/tests/browser/test_admin_audit_https.py": "1a34881e766f75b3f1742d2e2de901088b11af9f0e408a04acc33504104eb6ea",
+    "backend/tests/integration/test_audit_retention_mysql.py": "823c03f2876cd0a5bbfa5213038898bf9e7681212475e6bc31aedac692b14795",
+    "backend/tests/integration/test_backup_review_mysql.py": "2ef79324a2bdf2ef7b50cac68e9da65c732bcf7ebd711791fd1679d5f65f3a44",
+    "backend/tests/integration/test_host_jobs_readiness_mysql.py": "028397f583b0377f2773eccd9866f331dfacfc3f2f5a370a55454e69cb9c8e9f",
+    "backend/tests/integration/test_image_cleanup_lifecycle_mysql.py": "4d25f3add9c0acabc4fce3e521deb7da0685a30e8e7b81855f2a9c0a9a19ad03",
+    "backend/tests/integration/test_maintenance_backup_mysql.py": "b2a74cd54b25efec97e3e56cd5eaddf07702b98b060f772ca59ba8eebfa6ee66",
+    "backend/tests/integration/test_recipient_cleanup_mysql.py": "ab1cff4274ffa159ac3f49d31516c9a3b36fd0d73bafeb09be677b427fd1166f",
+    "backend/tests/unit/test_audit_retention.py": "6a55f2277b98c0716e180c5116daf92e87a51cfbe78bd0bb6264db5058dec535",
+    "backend/tests/unit/test_backup_recovery.py": "482d7ad8018fd643b6ab939d2d939d111e2c8e4921e31d0731c948a496c1adac",
+    "backend/tests/unit/test_host_jobs_readiness.py": "c0cfecf510ad989d48f19463412c4e906725abcbd87c165c887b0e126de88f80",
+    "backend/tests/unit/test_recipient_cleanup.py": "318eda6c158bbdad750866de716eba385dfd584221652afda9a31ca11415ac69",
+    "database/migrations/009_maintenance_control.py": "40ed225834bb013e38312ac5a3527e0fc69ba216754a82d0a9dcad47ef6c8b51",
+    "docs/operations/host-jobs.md": "5767faf6d0cf91bcf45ad9fddcce87822d1cd8658cb07413ce5efca7908d445a",
+    "frontend/src/composables/useAuditLogs.js": "d82dbded181fece9dfed64f70cc873096fac1ab884fa8614b6dd3bf8f703995a",
+    "frontend/tests/auditLogs.test.js": "41d5e61814cf66f4aafe3ab32ed2ec391da02e1dcc41f2dd60557e984f69c308",
+    "backend/app/api/audit_logs.py": "8fcd4bda5eaab4fbc94e9c4dd65a1eca6f52d4a49454ffeb55adbb5a5bf30845",
+    "backend/app/main.py": "dd75d509bc84b62690ec3bbd31f064417815319404b450d2b92ca0cc5dc187e1",
+    "backend/app/models/__init__.py": "bb76488ffe794406fe0364aada05769ada24a0770d92ae6761a3748c40eb145d",
+    "backend/app/services/audit_log_service.py": "8762449e514bdb1fdcce1f82c109ac7b46b6dfb9c3d8731503f12ed17fffbcd9",
+    "backend/app/services/image_service.py": "0b06d37662f035ebdf9493e0d7b5bfb742b2fbf2a327d7168c8eacb9993bb232",
+    "backend/app/services/order_query_service.py": "c24c48244e617585b005eb320538ed8f584749338b23b7a5839a88859fdad329",
+    "backend/app/services/order_service.py": "20af01c97ae0ebd1f37df42260599b3cd04156e349bca9f578c4c78932e0dca0",
+    "backend/tests/integration/test_audit_security_mysql.py": "6bc983fdfb4cadd52e3d3babaa8aaba29dd00aaef6214be00e90e53ad2da5565",
+    "backend/tests/unit/test_account_permissions.py": "2ebe5d264e9d4780a1834ae47cbc1d62ce02f8bf678049abd8dd31ae7b95b448",
+    "database/init.sql": "4e2e1674f2a712a231b77677ee5abcf2572f9fc5208443abcc06a0b411e889c6",
+    "frontend/src/views/AuditLogs.vue": "e4d7dab990ad8279b588c2ae86b9d58fa21e7c00510b1d2cce3f6394ce3413d1"
+  },
+  "evidence_policy": "Safe outcomes, versions, test source paths and report digests retained here; no TEMP paths required for understanding. Raw profiles/reports, cookies, keys, certificates and SQL are not copied. This summary itself is excluded from source manifest.",
+  "reproduction": {
+    "unit": "cwd backend: venv/Scripts/python.exe -B -m pytest tests/unit",
+    "mysql": "cwd backend: venv/Scripts/python.exe -B -m pytest tests/integration; explicitly isolated COFFEEHUB_TEST_MYSQL_URL and approved datadir required",
+    "browser": "cwd backend: COFFEEHUB_RUN_BROWSER=true; pytest tests/browser/test_admin_audit_https.py; isolated MySQL and installed Chrome/Node required",
+    "frontend": "cwd frontend: node --test with expanded tests/*.test.js paths; npm run build"
+  },
+  "review_date": "2026-12-24",
+  "pre_review_results": {
+    "backend_unit": {
+      "pass": 488,
+      "fail": 0,
+      "skipped": 5,
+      "report_sha256": "ca2f849240f294156d79ffe75ace28afe0660ba60ec6d4f798d2b9d01303b1d6"
+    },
+    "mysql_integration": {
+      "pass": 61,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "d2d280b6a029fa5988344c772d3bdda945acbcda2fb1c22894070526bfd4d7ea"
+    },
+    "frontend": {
+      "pass": 205,
+      "fail": 0,
+      "skipped": 0
+    },
+    "chrome_https_scenarios": {
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "a6181a936fc2b1ef4daa19b7144b829f29c2b99c05c7764ae851cac47f02a9d9"
+    },
+    "chrome_named_checks": {
+      "pass": 16,
+      "fail": 0,
+      "not_run": 1
+    },
+    "host_ready_final_recheck": {
+      "pass": 2,
+      "fail": 0,
+      "skipped": 0,
+      "report_sha256": "831689364d8ffea99a3ad93115ea3115e818b26eca0005af8d358180e30cb568",
+      "counting": "Two existing Integration tests rerun with an added real Windows Host preview assertion; not added to 61 unique cases."
+    },
+    "frontend_build": "PASS",
+    "python_ast": "PASS",
+    "git_diff_check": "PASS",
+    "final_failures": 0
+  },
+  "previous_source_manifest_sha256": "d1e964dad2347fed1ea872afe39ae1d6202d84f1780400c58d38fc3fdbe78599",
+  "code_review": {
+    "status": "PASS",
+    "critical": 0,
+    "high": 0,
+    "unresolved_blocking": 0,
+    "findings": [
+      {
+        "id": "M1",
+        "severity": "Medium",
+        "location": "backend/scripts/host_jobs.py:146",
+        "problem": "Verified Host source did not bind the independently approved recipient cleanup target; Admin origin was not explicitly bound to Host approval.",
+        "fix": "Compare cleanup job/connection/server identity to the verified source and require matching approved admin_origin before dispatch.",
+        "regression": [
+          "test_recipient_job_cannot_clean_different_approved_source",
+          "test_host_admin_origin_must_match_explicit_approval"
+        ],
+        "status": "FIXED"
+      },
+      {
+        "id": "M2",
+        "severity": "Medium",
+        "location": "backend/scripts/host_jobs.py:232",
+        "problem": "Restore preview approval_required was recorded as SUCCESS with exit code 0.",
+        "fix": "Record BLOCKED, explicit approval-required code and nonzero exit. No unapproved restore performed.",
+        "regression": [
+          "test_restore_preview_approval_required_is_blocked"
+        ],
+        "status": "FIXED"
+      },
+      {
+        "id": "M3",
+        "severity": "Medium",
+        "location": "backend/app/services/readiness_service.py:8",
+        "problem": "Readiness returned 200 when stock_movements was absent but Migration markers remained.",
+        "fix": "Verify model-required tables/columns and InnoDB engines using read-only metadata.",
+        "regression": [
+          "test_ready_real_mysql_states_and_no_business_writes"
+        ],
+        "status": "FIXED"
+      },
+      {
+        "id": "M4",
+        "severity": "Medium",
+        "location": "frontend/src/composables/useAuditLogs.js:46",
+        "problem": "Temporary BFCache identity failure left the page permanently hidden to subsequent verified manual queries.",
+        "fix": "Release the visible-page recovery latch after the current identity check while retaining authorization and generation guards; show a safe failure message.",
+        "regression": [
+          "temporary BFCache identity failure can recover after later verified login"
+        ],
+        "status": "FIXED"
+      },
+      {
+        "id": "M5",
+        "severity": "Medium",
+        "location": "backend/app/services/readiness_service.py:71",
+        "problem": "Maintenance could start during the storage probe while readiness retained a stale normal-state snapshot.",
+        "fix": "End the read-only snapshot and recheck the gate before returning ready.",
+        "regression": [
+          "test_ready_rechecks_gate_after_slow_storage_probe"
+        ],
+        "status": "FIXED"
+      },
+      {
+        "id": "L1",
+        "severity": "Low",
+        "location": "backend/tests/browser/test_admin_audit_https.py",
+        "problem": "Fixed delay did not prove the old response completed; storage assertion did not explicitly check JWTs.",
+        "fix": "Wait for the real old request Network.loadingFinished and UI processing; assert escaped DOM and absence of JWT/cookie values in storage.",
+        "regression": [
+          "test_admin_audit_real_chrome_https"
+        ],
+        "status": "FIXED"
+      }
+    ],
+    "additional_regression": "A real independent Python Process holds the Host file lock; forced termination leaves UNKNOWN and the lock, and another process cannot reacquire it. Existing InnoDB Worker/lease-loss and backup retry/recovery tests remain passing.",
+    "counting": "Final suites only; reruns are not accumulated. Browser remains one pytest scenario with 16 named checks, not 16 independent browser tests."
+  }
+}

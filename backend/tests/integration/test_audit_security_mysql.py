@@ -99,7 +99,9 @@ async def scenario(env, monkeypatch):
         async def count(action=None):
             async with sessions() as db:
                 query = select(func.count()).select_from(AuditLog)
-                if action:
+                if action in {'EXPIRED', 'HELD', 'FUTURE'}:
+                    query = query.where(AuditLog.target_id == action)
+                elif action:
                     query = query.where(AuditLog.action == action)
                 return (await db.execute(query)).scalar_one()
 
@@ -128,9 +130,9 @@ async def scenario(env, monkeypatch):
             before = await count("READ")
             check(await admin.get("/users/3"))
             assert await count("READ") == before + 1
-            before = await count("READ")
+            before = await count("ADMIN_AUDIT_READ")
             data = check(await admin.get("/audit-logs",params={"category":"SENSITIVE_READ","limit":1}))
-            assert len(data["items"]) == 1 and await count("READ") == before + 1
+            assert len(data["items"]) == 1 and await count("ADMIN_AUDIT_READ") == before + 1
             async with sessions() as db:
                 rows = (await db.execute(select(AuditLog).where(AuditLog.category == "SENSITIVE_READ"))).scalars().all()
                 assert all(r.retention_class == "SENSITIVE_READ" and r.expires_at.year == r.created_at.year+1 for r in rows)
@@ -157,8 +159,8 @@ async def scenario(env, monkeypatch):
 
             at = datetime.now(timezone.utc).replace(tzinfo=None)
             async with sessions() as db:
-                db.add_all([AuditLog(category="AUTH",action=action,retention_class="SECURITY",status="FAIL",
-                    created_at=at-timedelta(days=100),expires_at=expiry,is_held=hold)
+                db.add_all([AuditLog(category="AUTH",action="LOGIN_FAILED",target_id=action,retention_class="SECURITY",status="FAIL",
+                    created_at=expiry-timedelta(days=90),expires_at=expiry,is_held=hold)
                     for action,expiry,hold in [("EXPIRED",at-timedelta(days=1),False),("HELD",at-timedelta(days=1),True),
                         ("FUTURE",at+timedelta(days=1),False)]])
                 db.add(Orders(user_id=3,total=10))
